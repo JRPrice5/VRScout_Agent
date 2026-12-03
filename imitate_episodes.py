@@ -2,6 +2,7 @@ import os
 import pickle
 import re
 from copy import deepcopy
+import wandb
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -179,6 +180,7 @@ def train_bc(train_dataloader, val_dataloader, cfg):
         except Exception as e:
             print(f"Warning: failed to resume from {resume_path}: {e}")
 
+    run = wandb.init(project="ACT Beat Saber Agent")
     for epoch in tqdm(range(start_epoch, num_epochs)):
         print(f"\nEpoch {epoch}")
         # validation
@@ -197,8 +199,24 @@ def train_bc(train_dataloader, val_dataloader, cfg):
                     )
 
                 loss_dict = policy(metadata, obstacle_data, qpos, action, obstacle_mask)
+                run.log(
+                    {
+                        "val/continuous (steps)": loss_dict["continuous_l1"],
+                        "val/kl (steps)": loss_dict["kl"],
+                        "val/overall (steps)": loss_dict["loss"],
+                        "epoch": epoch,
+                    }
+                )
                 epoch_dicts.append(loss_dict)
             epoch_summary = compute_dict_mean(epoch_dicts)
+            run.log(
+                {
+                    "val/continuous (epochs)": epoch_summary["continuous_l1"],
+                    "val/kl (epochs)": epoch_summary["kl"],
+                    "val/overall (epochs)": epoch_summary["loss"],
+                    "epoch": epoch,
+                },
+            )
             validation_history.append(epoch_summary)
 
             epoch_val_loss = epoch_summary["loss"]
@@ -233,6 +251,14 @@ def train_bc(train_dataloader, val_dataloader, cfg):
             optimizer.zero_grad()
             loss_dict = policy(metadata, obstacle_data, qpos, action, obstacle_mask)
             loss = loss_dict["loss"]
+            run.log(
+                {
+                    "train/continuous (steps)": loss_dict["continuous_l1"],
+                    "train/kl (steps)": loss_dict["kl"],
+                    "train/overall (steps)": loss,
+                    "epoch": epoch,
+                }
+            )
             loss.backward()
             optimizer.step()
             optimizer.zero_grad()
@@ -240,6 +266,14 @@ def train_bc(train_dataloader, val_dataloader, cfg):
             train_history.append(det)
             current_epoch_train.append(det)
         epoch_summary = compute_dict_mean(current_epoch_train)
+        run.log(
+            {
+                "train/continuous (epochs)": epoch_summary["continuous_l1"],
+                "train/kl (epochs)": epoch_summary["kl"],
+                "train/overall (epochs)": epoch_summary["loss"],
+                "epoch": epoch,
+            },
+        )
         epoch_train_loss = epoch_summary["loss"]
         print(f"Train loss: {epoch_train_loss:.5f}")
         summary_string = ""
@@ -256,7 +290,7 @@ def train_bc(train_dataloader, val_dataloader, cfg):
         if epoch % 500 == 0:
             ckpt_path = os.path.join(ckpt_dir, f"policy_epoch_{epoch}_seed_{seed}.ckpt")
             torch.save(policy.state_dict(), ckpt_path)
-            plot_history(train_history, validation_history, epoch, ckpt_dir, seed)
+            # plot_history(train_history, validation_history, epoch, ckpt_dir, seed)
             # Save a full training state for resume on the same cadence
             full_state = {
                 "epoch": epoch,
@@ -269,6 +303,7 @@ def train_bc(train_dataloader, val_dataloader, cfg):
             }
             torch.save(full_state, os.path.join(ckpt_dir, "training_state.ckpt"))
 
+    run.finish()
     ckpt_path = os.path.join(ckpt_dir, "policy_last.ckpt")
     torch.save(policy.state_dict(), ckpt_path)
 
@@ -280,7 +315,7 @@ def train_bc(train_dataloader, val_dataloader, cfg):
     )
 
     # save training curves
-    plot_history(train_history, validation_history, num_epochs, ckpt_dir, seed)
+    # plot_history(train_history, validation_history, num_epochs, ckpt_dir, seed)
 
     return best_ckpt_info
 

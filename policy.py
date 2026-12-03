@@ -50,7 +50,6 @@ class ACTPolicy(nn.Module):
 
             loss_dict = dict()
             loss_dict["continuous_l1"] = continuous_loss
-            loss_dict["l1"] = continuous_loss
             loss_dict["kl"] = total_kld[0]
             loss_dict["loss"] = continuous_loss + loss_dict["kl"] * self.kl_weight
             return loss_dict
