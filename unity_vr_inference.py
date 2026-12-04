@@ -36,7 +36,6 @@ clr.AddReference(
     "/home/jess/projects/dissertation/act_bs/src/act_bs/data_pipeline/download/bin/Debug/net9.0/ReplayDownloads"
 )
 from ReplayDownloads import Program
-from System import ValueTuple, Array, Single
 
 import UnityPy
 from omegaconf import OmegaConf
@@ -1696,7 +1695,12 @@ def get_jump_distance(message):
     njs = message["status"]["beatmap"]["noteJumpSpeed"]
     beat_offset = message["status"]["beatmap"]["noteJumpStartBeatOffset"]
     bpm = message["status"]["beatmap"]["songBPM"]
-    return njs * beat_offset / bpm
+    metresPerBeat = njs * 60 / bpm
+    halfJumpBeats = 4
+    while metresPerBeat * halfJumpBeats > 17.999:
+        halfJumpBeats /= 2
+    halfJumpBeats = max(0.25, halfJumpBeats + beat_offset)
+    return 2 * metresPerBeat * halfJumpBeats
 
 
 def main():
