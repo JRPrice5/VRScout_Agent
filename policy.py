@@ -3,7 +3,6 @@ from act_bs.agent.action_utils import compute_continuous_loss
 from detr.main import build_ACT_model_and_optimizer
 from distributions import TanhDiagNormal
 from torch import nn
-from torch.cuda.amp import autocast
 
 
 class ACTPolicy(nn.Module):

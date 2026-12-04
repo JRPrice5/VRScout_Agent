@@ -1,7 +1,6 @@
 import os
 from tqdm import tqdm
 import random
-import re
 import logging
 
 import h5py
@@ -16,21 +15,19 @@ cfg = OmegaConf.structured(RootConfig)
 
 
 class EpisodicDataset(torch.utils.data.Dataset):
-    def __init__(self, episode_ids, dataset_dir, norm_stats, num_queries, episodes):
+    def __init__(self, dataset_dir, norm_stats, num_queries, episodes):
         super(EpisodicDataset).__init__()
         self.cfg = OmegaConf.structured(RootConfig)
         self.dataset_dir = dataset_dir
         self.episodes = episodes
-        self.episode_ids = episode_ids
         self.norm_stats = norm_stats
         self.num_queries = int(num_queries)
 
     def __len__(self):
-        return len(self.episode_ids)
+        return len(self.episodes)
 
     def __getitem__(self, index):
-        episode_id = self.episode_ids[index]
-        dataset_path = os.path.join(self.dataset_dir, self.episodes[episode_id])
+        dataset_path = os.path.join(self.dataset_dir, self.episodes[index])
         metadata, obstacles, qpos, actions = read_replay(dataset_path)
         njs = metadata[0] * 30
         jd = metadata[1] * 30
@@ -160,22 +157,18 @@ def read_replay(replay_path):
     )
 
 
-def get_norm_stats(dataset_dir, num_episodes=None, episode_ids=None, episodes=None):
+def get_norm_stats(dataset_dir, num_episodes, episodes):
     """Compute normalization stats over specified episodes.
 
     Backward compatible: if episode_ids is None, falls back to range(num_episodes).
     """
-    if episode_ids is None:
-        assert num_episodes is not None, (
-            "Either num_episodes or episode_ids must be provided"
-        )
-        ids = list(range(num_episodes))
-    else:
-        ids = list(episode_ids)
-
     scaler = StandardScaler()
-    for episode_idx in tqdm(ids, desc="getting norm stats", total=len(ids)):
-        path = os.path.join(dataset_dir, episodes[episode_idx])
+    for i, episode in tqdm(
+        enumerate(episodes), desc="getting norm stats", total=num_episodes
+    ):
+        if i == num_episodes - 1:
+            break
+        path = os.path.join(dataset_dir, episode)
         scaler.partial_fit(read_actions(path))
 
     # normalize action data
@@ -212,6 +205,7 @@ def load_data(
     batch_size_train,
     batch_size_val,
     num_queries,
+    dummy_load=False,
 ):
     """Create train/val DataLoaders.
 
@@ -219,29 +213,36 @@ def load_data(
     - Normalization stats are computed on train episodes only and reused for val.
     - tail_clip: if provided, excludes the last N timesteps of each episode in both datasets.
     """
+    if dummy_load:
+        episodes = get_hdf5_filenames(dataset_dir, [1])
+        norm_stats = {"action_mean": 0, "action_std": 1, "qpos_mean": 0, "qpos_std": 1}
+
+        dummy_dataset = EpisodicDataset(dataset_dir, norm_stats, num_queries, episodes)
+
+        dummy_dataloader = DataLoader(dummy_dataset)
+        return dummy_dataloader, None, None
+
     print(f"\nData from: {dataset_dir}\n")
     # obtain train/val split at episode level
     train_ratio = 0.8
     shuffled_indices = np.random.permutation(num_episodes)
     train_indices = shuffled_indices[: int(train_ratio * num_episodes)]
     val_indices = shuffled_indices[int(train_ratio * num_episodes) :]
-    episodes = get_hdf5_filenames(dataset_dir)
+    train_episodes = get_hdf5_filenames(dataset_dir, train_indices)
+    val_episodes = get_hdf5_filenames(dataset_dir, val_indices)
 
     # obtain normalization stats from TRAIN EPISODES ONLY
     norm_stats = get_norm_stats(
         dataset_dir,
         num_episodes=num_episodes,
-        episode_ids=train_indices.tolist(),
-        episodes=episodes,
+        episodes=train_episodes,
     )
 
     # construct datasets (fixed window length = num_queries)
     train_dataset = EpisodicDataset(
-        train_indices, dataset_dir, norm_stats, num_queries, episodes
+        dataset_dir, norm_stats, num_queries, train_episodes
     )
-    val_dataset = EpisodicDataset(
-        val_indices, dataset_dir, norm_stats, num_queries, episodes
-    )
+    val_dataset = EpisodicDataset(dataset_dir, norm_stats, num_queries, val_episodes)
 
     # DataLoader configuration
     n_workers = int(os.environ.get("SLURM_CPUS_PER_TASK", cfg.data.cores))
@@ -298,25 +299,15 @@ def set_seed(seed):
     np.random.seed(seed)
 
 
-def get_hdf5_filenames(dataset_dir):
+def get_hdf5_filenames(dataset_dir, indices=None):
     episodes = []
-    count = 0
-
-    for file in os.listdir(dataset_dir):
-        if file.endswith(".hdf5"):
-            if fits_replay_schema(dataset_dir, file):
-                episodes.append(file)
-            else:
-                count += 1
-
-    if count:
-        logging.exception(f"{count} episodes were missing key fields")
+    files = [
+        file
+        for file in os.listdir(dataset_dir)
+        if file.endswith(".hdf5") and fits_replay_schema(dataset_dir, file)
+    ]
+    for i, file in enumerate(files):
+        if indices is not None and i in indices:
+            episodes.append(file)
 
     return episodes
-
-
-# def count_action_episodes(dataset_dir, replay):
-#     with h5py.File(os.path.join(dataset_dir, replay), "r") as f:
-#         if "actions" not in f:
-#             raise FileNotFoundError
-#         return len(f["/actions"])

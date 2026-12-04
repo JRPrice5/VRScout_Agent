@@ -15,6 +15,7 @@ import base64
 import io
 import json
 import os
+import re
 import pickle
 import socket
 import sys
@@ -22,11 +23,28 @@ import threading
 import time
 from collections import deque
 
+from pythonnet import load
+from act_bs.data_pipeline.utils import combine_elements_and_walls
+
+load(
+    "coreclr",
+    runtime_config="/home/jess/projects/dissertation/act_bs/src/act_bs/data_pipeline/download/bin/Debug/net9.0/ReplayDownloads.runtimeconfig.json",
+)
+import clr
+
+clr.AddReference(
+    "/home/jess/projects/dissertation/act_bs/src/act_bs/data_pipeline/download/bin/Debug/net9.0/ReplayDownloads"
+)
+from ReplayDownloads import Program
+from System import ValueTuple, Array, Single
+
+import UnityPy
+from omegaconf import OmegaConf
+from act_bs.config.root import RootConfig
+import asyncio
+from websockets.asyncio.client import connect
 import numpy as np
-import tensorflow_hub as hub
 import torch
-import torchaudio
-from PIL import Image
 
 # Add the current directory to path to import ACT modules
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
@@ -413,6 +431,7 @@ class UnityVRInterface:
         # Determine policy configuration based on policy class
         if self.policy_class == "ACT":
             # ACT policy configuration with DETR required parameters
+            cfg = OmegaConf.structured(RootConfig)
             policy_config = {
                 "action_dim": len(self.stats["qpos_mean"]),
                 "num_queries": self.chunk_size,
@@ -436,7 +455,7 @@ class UnityVRInterface:
                 "activation": self.activation,
                 "audio_history_len": self.audio_history_len,
             }
-            policy = ACTPolicy(policy_config)
+            policy = ACTPolicy(cfg)
         else:
             raise ValueError(f"Unsupported policy class: {self.policy_class}")
 
@@ -1582,6 +1601,103 @@ class UnityVRInterface:
 
         return image_data
 
+    async def get_obstacles_and_metadata(self):
+        async with connect("ws://172.18.192.1:6557/socket") as ws:
+            async for message in ws:
+                message = json.loads(message)
+                if message["event"] == "songStart":
+                    return get_obstacles(message), get_metadata(message)
+
+
+def get_obstacles(message):
+    difficulty = message["status"]["beatmap"]["difficulty"]
+    characteristic = message["status"]["beatmap"]["characteristic"]
+    hash = message["status"]["beatmap"]["songHash"]
+    song_name = message["status"]["beatmap"]["songName"]
+    author = message["status"]["beatmap"]["levelAuthorName"]
+    id = message["status"]["beatmap"]["levelId"]
+
+    if hash:
+        folder_ending = f"({song_name} - {author})"
+        beatmap_dir = f"/mnt/c/Users/johnr/BSManager/BSInstances/1.41.1/Beat Saber_Data/CustomLevels/"
+        folder_path = None
+        for folder in os.listdir(beatmap_dir):
+            if folder.endswith(folder_ending):
+                folder_path = os.path.join(beatmap_dir, folder)
+        if not folder_path:
+            raise RuntimeError("replay folder not found")
+        difficulty = re.sub(r"\+", "Plus", difficulty)
+        obstacles = Program.ExtractObstacles(
+            folder_path, hash, characteristic, difficulty
+        )
+        return combine_elements_and_walls(
+            elements=np.asarray(obstacles.Item1), walls=np.asarray(obstacles.Item2)
+        )
+    else:
+        filepath = f"/mnt/c/Users/johnr/BSManager/BSInstances/1.41.1/Beat Saber_Data/StreamingAssets/BeatmapLevelsData/{id}"
+        if os.path.exists(filepath):
+            file = UnityPy.load(filepath)
+            for obj in file.objects:
+                print(obj.type, obj.path_id)
+                print(obj)
+                print()
+
+
+def get_metadata(message):
+    timescale = get_timescale(message)
+    njs = message["status"]["beatmap"]["noteJumpSpeed"]
+    jd = get_jump_distance(message)
+    height = message["status"]["playerSettings"]["playerHeight"]
+    pm = message["status"]["mod"]["proMode"]
+    sc = message["status"]["mod"]["smallNotes"]
+    od = get_old_dots(message)
+
+    print(f"jump distance: {jd}")
+
+    return np.array(
+        [
+            int(njs) / 30 * timescale,
+            int(jd) / 30,
+            float(height),
+            int(pm),
+            int(sc),
+            int(od),
+        ]
+    )
+
+
+def get_timescale(message):
+    song_speed = message["status"]["mod"]["songSpeed"]
+    if song_speed.lower() == "slower":
+        return 0.85
+    elif song_speed.lower() == "normal":
+        return 1
+    elif song_speed.lower() == "faster":
+        return 1.2
+    elif song_speed.lower() == "superfast":
+        return 1.5
+    else:
+        raise RuntimeError(
+            "Beat Saber server returned song speed differing from assumed schema"
+        )
+
+
+def get_old_dots(message):
+    game_version = float(
+        re.sub(r"^([^.]*\.[^.]*)(.*)", r"\1", message["status"]["game"]["gameVersion"])
+    )
+    return (
+        message["status"]["beatmap"]["characteristic"].lower().endswith("olddots")
+        or game_version <= 1.2
+    )
+
+
+def get_jump_distance(message):
+    njs = message["status"]["beatmap"]["noteJumpSpeed"]
+    beat_offset = message["status"]["beatmap"]["noteJumpStartBeatOffset"]
+    bpm = message["status"]["beatmap"]["songBPM"]
+    return njs * beat_offset / bpm
+
 
 def main():
     parser = argparse.ArgumentParser(description="Unity VR Interface for ACT Policy")
@@ -1867,6 +1983,8 @@ def main():
         audio_history_len=args.audio_history_len,
     )
 
+    obstacles, metadata = asyncio.run(interface.get_obstacles_and_metadata())
+    print(obstacles.shape, metadata.shape)
     interface.start_server()
 
 

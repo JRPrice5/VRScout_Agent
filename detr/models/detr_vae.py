@@ -220,15 +220,16 @@ def build(cfg):
         max_obs=cfg.data.max_obstacles,
     )
 
-    train_dataloader, _, _ = load_data(
+    dummy_dataloader, _, _ = load_data(
         cfg.data.hdf5_dir,
-        10,
-        2,
-        2,
-        cfg.model.chunk_size,
+        num_episodes=1,
+        batch_size_train=2,
+        batch_size_val=2,
+        num_queries=cfg.model.chunk_size,
+        dummy_load=True,
     )
 
-    dummy = next(iter(train_dataloader))
+    dummy = next(iter(dummy_dataloader))
     metadata, obstacle_data, qpos, action, obstacle_mask = dummy
     if torch.cuda.is_available():
         model.cuda()
