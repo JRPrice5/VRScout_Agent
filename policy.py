@@ -54,7 +54,10 @@ class ACTPolicy(nn.Module):
             return loss_dict
         else:  # inference time
             a_hat, stats = self.model(
-                metadata, obstacle_data, qpos, obstacle_mask=obstacle_mask
+                metadata.cuda(),
+                obstacle_data.cuda(),
+                qpos.cuda(),
+                obstacle_mask=obstacle_mask.cuda(),
             )  # no action, sample from prior
 
             return a_hat
