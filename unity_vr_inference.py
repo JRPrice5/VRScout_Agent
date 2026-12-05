@@ -37,11 +37,16 @@ clr.AddReference(
 )
 from ReplayDownloads import Program
 
+beatmap_dir = f"C:\\Users\\johnr\\BSManager\\BSInstances\\1.41.1\\Beat Saber_Data\\CustomLevels"
+
 import UnityPy
 from omegaconf import OmegaConf
 from act_bs.config.root import RootConfig
 from act_bs.agent.data_utils import get_obs_window
 from websockets.sync.client import connect
+
+# SiraStatus songStart payloads (beatmap + base64 cover art) can be several MiB.
+SIRASTATUS_MAX_MESSAGE_BYTES = 32 * 1024 * 1024
 import numpy as np
 import torch
 
@@ -1177,13 +1182,13 @@ class UnityVRInterface:
                 # Only query the policy when needed based on query_frequency
                 time_index = self.timestep % self.query_frequency
                 if time_index == 0:
-                    all_actions = self.policy(metadata, window, qpos, mask)
+                    all_actions = self.policy(metadata, window, qpos, obstacle_mask=mask)
                     self.last_actions = all_actions  # Store for future timesteps
                 else:
                     # Use previously computed actions if not querying on this timestep
                     if self.last_actions is None:
                         # First timestep or in case there's no previous action
-                        all_actions = self.policy(metadata, window, qpos, mask)
+                        all_actions = self.policy(metadata, window, qpos, obstacle_mask=mask)
                         self.last_actions = all_actions
                         time_index = 0
                     else:
@@ -1628,8 +1633,11 @@ class UnityVRInterface:
         return (time.perf_counter() - self.song_start) * self.timescale
 
     def _sirastatus_event_handler(self):
+        # songStart carries the full beatmap + base64 cover art, which can exceed
+        # the websockets default 1 MiB limit (close code 1009).
         with connect(
             "ws://127.0.0.1:6557/socket",
+            max_size=SIRASTATUS_MAX_MESSAGE_BYTES,
         ) as ws:
             for message in ws:
                 message = json.loads(message)
@@ -1664,7 +1672,6 @@ def get_obstacles(message):
 
     if hash:
         folder_ending = f"({song_name} - {author})"
-        beatmap_dir = f"/mnt/c/Users/johnr/BSManager/BSInstances/1.41.1/Beat Saber_Data/CustomLevels/"
         folder_path = None
         for folder in os.listdir(beatmap_dir):
             if folder.endswith(folder_ending):
