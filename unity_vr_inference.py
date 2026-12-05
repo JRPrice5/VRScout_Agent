@@ -28,12 +28,12 @@ from act_bs.data_pipeline.utils import combine_elements_and_walls
 
 load(
     "coreclr",
-    runtime_config="/home/jess/projects/dissertation/act_bs/src/act_bs/data_pipeline/download/bin/Debug/net9.0/ReplayDownloads.runtimeconfig.json",
+    runtime_config="C :\\Users\\johnr\\Documents\\dissertation\\act_bs\\src\\act_bs\\data_pipeline\\download\\bin\\Debug\\net9.08\\ReplayDownloads.runtimeconfig.json",
 )
 import clr
 
 clr.AddReference(
-    "/home/jess/projects/dissertation/act_bs/src/act_bs/data_pipeline/download/bin/Debug/net9.0/ReplayDownloads"
+    "C:\\Users\\johnr\\Documents\\dissertation\\act_bs\\src\\act_bs\\data_pipeline\\download\\bin\\Debug\\net9.0\\ReplayDownloads"
 )
 from ReplayDownloads import Program
 
@@ -66,7 +66,7 @@ class UnityVRInterface:
         host="127.0.0.1",
         port=5556,
         camera_names=["camera1"],
-        temporal_agg=False,
+        temporal_agg=True,
         ckpt_dir=None,
         task_name="default_task",
         seed=0,
@@ -957,6 +957,11 @@ class UnityVRInterface:
                     # Accept with timeout to allow for keyboard interrupts
                     self.client_socket, addr = self.socket.accept()
                     print(f"Connected to Unity client at {addr}")
+                    client_thread = threading.Thread(
+                        target=self._set_state_on_song_start
+                    )
+                    client_thread.daemon = True
+                    client_thread.start()
 
                     # Handle client in a separate thread
                     client_thread = threading.Thread(target=self._handle_client)
@@ -1606,7 +1611,7 @@ class UnityVRInterface:
 
         return image_data
 
-    async def update_state(self):
+    async def _set_state_on_song_start(self):
         async with connect(
             "ws://127.0.0.1:6557/socket",
             open_timeout=None,
