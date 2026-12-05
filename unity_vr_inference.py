@@ -28,7 +28,7 @@ from act_bs.data_pipeline.utils import combine_elements_and_walls
 
 load(
     "coreclr",
-    runtime_config="C :\\Users\\johnr\\Documents\\dissertation\\act_bs\\src\\act_bs\\data_pipeline\\download\\bin\\Debug\\net9.08\\ReplayDownloads.runtimeconfig.json",
+    runtime_config="C:\\Users\\johnr\\Documents\\dissertation\\act_bs\\src\\act_bs\\data_pipeline\\download\\bin\\Debug\\net9.0\\ReplayDownloads.runtimeconfig.json",
 )
 import clr
 
@@ -41,8 +41,7 @@ import UnityPy
 from omegaconf import OmegaConf
 from act_bs.config.root import RootConfig
 from act_bs.agent.data_utils import get_obs_window
-import asyncio
-from websockets.asyncio.client import connect
+from websockets.sync.client import connect
 import numpy as np
 import torch
 
@@ -172,6 +171,8 @@ class UnityVRInterface:
         """
         self.obstacles = None
         self.metadata = None
+        self.song_start = None
+        self.timescale = None
         self.host = host
         self.port = port
         self.camera_names = camera_names
@@ -957,11 +958,11 @@ class UnityVRInterface:
                     # Accept with timeout to allow for keyboard interrupts
                     self.client_socket, addr = self.socket.accept()
                     print(f"Connected to Unity client at {addr}")
-                    client_thread = threading.Thread(
-                        target=self._set_state_on_song_start
+                    event_handler_thread = threading.Thread(
+                        target=self._sirastatus_event_handler
                     )
-                    client_thread.daemon = True
-                    client_thread.start()
+                    event_handler_thread.daemon = True
+                    event_handler_thread.start()
 
                     # Handle client in a separate thread
                     client_thread = threading.Thread(target=self._handle_client)
@@ -1103,8 +1104,18 @@ class UnityVRInterface:
                                 # This is a toggle-only message, no response needed
                                 continue
 
+                            if (
+                                self.obstacles is None
+                                or self.metadata is None
+                                or self.timescale is None
+                                or self.song_start is None
+                            ):
+                                self.running = False
+                                raise RuntimeError(
+                                    f"Client handling error: tried to send invalid state to policy: {self.obstacles, self.metadata, self.timescale, self.song_start}"
+                                )
                             action = self._process_state_and_get_action(
-                                obstacles, metadata, state_data["qpos"]
+                                self.obstacles, self.metadata, state_data["qpos"]
                             )
 
                             # Send action back to Unity
@@ -1154,7 +1165,8 @@ class UnityVRInterface:
             qpos = preprocess_qpos(qpos_numpy, self.stats).cuda().unsqueeze(0)
             njs = metadata[0] * 30
             jd = metadata[1] * 30
-            window, mask = get_obs_window(cfg, obstacles, jd, njs, self.timestep)
+            anchor_time = self.get_anchor_time()
+            window, mask = get_obs_window(cfg, obstacles, jd, njs, anchor_time)
             window, mask = (
                 torch.from_numpy(window).cuda(),
                 torch.from_numpy(mask).cuda(),
@@ -1611,17 +1623,34 @@ class UnityVRInterface:
 
         return image_data
 
-    async def _set_state_on_song_start(self):
-        async with connect(
+    def get_anchor_time(self):
+        """Retrieves time of player relative to song start, doesn't account for pausing"""
+        return (time.perf_counter() - self.song_start) * self.timescale
+
+    def _sirastatus_event_handler(self):
+        with connect(
             "ws://127.0.0.1:6557/socket",
             open_timeout=None,
             ssl_handshake_timeout=None,
         ) as ws:
-            async for message in ws:
+            for message in ws:
                 message = json.loads(message)
                 if message["event"] == "songStart":
+                    self.song_start = time.perf_counter()
                     self.obstacles = get_obstacles(message)
                     self.metadata = get_metadata(message)
+                    self.timescale = get_timescale(message)
+                elif message["event"] == "pause":
+                    pass
+                elif message["event"] == "resume":
+                    pass
+                elif message["event"] == "restart":
+                    pass
+                elif message["event"] == "menu":
+                    self.song_start = None
+                    self.obstacles = None
+                    self.metadata = None
+                    self.timescale = None
 
 
 def get_obstacles(message):
