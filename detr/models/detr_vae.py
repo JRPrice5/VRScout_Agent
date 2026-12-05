@@ -170,7 +170,7 @@ class DETRVAE(nn.Module):
             device = "cuda"
         obstacle_mask = torch.cat(
             [
-                obstacle_mask,
+                obstacle_mask.unsqueeze(0),
                 torch.zeros((batch_size, 3), device=device, dtype=bool),
             ],
             axis=1,

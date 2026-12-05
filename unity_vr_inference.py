@@ -1156,8 +1156,8 @@ class UnityVRInterface:
             anchor_time = self.get_anchor_time()
             window, mask = get_obs_window(cfg, obstacles, jd, njs, anchor_time)
             window, mask = (
-                torch.from_numpy(window).cuda(),
-                torch.from_numpy(mask).cuda(),
+                torch.from_numpy(window).cuda().to(torch.float),
+                torch.from_numpy(mask).cuda().to(torch.float),
             )
 
             # Get action from policy
@@ -1166,9 +1166,9 @@ class UnityVRInterface:
                 time_index = self.timestep % self.query_frequency
                 if time_index == 0:
                     all_actions = self.policy(
-                        torch.from_numpy(metadata).cuda(),
+                        torch.from_numpy(metadata).cuda().to(torch.float),
                         window,
-                        qpos,
+                        qpos.to(torch.float),
                         obstacle_mask=mask,
                     )
                     print(f"all actions: {all_actions}")
