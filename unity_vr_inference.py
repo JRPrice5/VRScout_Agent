@@ -37,9 +37,13 @@ clr.AddReference(
 )
 from ReplayDownloads import Program
 
-beat_saber_data_dir = "C:\\Users\\johnr\\BSManager\\BSInstances\\1.41.1\\Beat Saber_Data"
+beat_saber_data_dir = (
+    "C:\\Users\\johnr\\BSManager\\BSInstances\\1.41.1\\Beat Saber_Data"
+)
 beatmap_dir = os.path.join(beat_saber_data_dir, "CustomLevels")
-builtin_levels_dir = os.path.join(beat_saber_data_dir, "StreamingAssets", "BeatmapLevelsData")
+builtin_levels_dir = os.path.join(
+    beat_saber_data_dir, "StreamingAssets", "BeatmapLevelsData"
+)
 
 import UnityPy
 from omegaconf import OmegaConf
@@ -1162,16 +1166,24 @@ class UnityVRInterface:
                 time_index = self.timestep % self.query_frequency
                 if time_index == 0:
                     all_actions = self.policy(
-                        metadata, window, qpos, obstacle_mask=mask
+                        torch.from_numpy(metadata).cuda(),
+                        window,
+                        qpos,
+                        obstacle_mask=mask,
                     )
+                    print(f"all actions: {all_actions}")
                     self.last_actions = all_actions  # Store for future timesteps
                 else:
                     # Use previously computed actions if not querying on this timestep
                     if self.last_actions is None:
                         # First timestep or in case there's no previous action
                         all_actions = self.policy(
-                            metadata, window, qpos, obstacle_mask=mask
+                            torch.from_numpy(metadata).cuda(),
+                            window,
+                            qpos,
+                            obstacle_mask=mask,
                         )
+                        print(f"all actions: {all_actions}")
                         self.last_actions = all_actions
                         time_index = 0
                     else:
