@@ -1110,17 +1110,17 @@ class UnityVRInterface:
                                 or self.timescale is None
                                 or self.song_start is None
                             ):
-                                self.running = False
-                                raise RuntimeError(
-                                    f"Client handling error: tried to send invalid state to policy: {self.obstacles, self.metadata, self.timescale, self.song_start}"
+                                print(
+                                    f"Tried to send invalid state to policy: {self.obstacles, self.metadata, self.timescale, self.song_start}"
                                 )
-                            action = self._process_state_and_get_action(
-                                self.obstacles, self.metadata, state_data["qpos"]
-                            )
+                            else:
+                                action = self._process_state_and_get_action(
+                                    self.obstacles, self.metadata, state_data["qpos"]
+                                )
 
-                            # Send action back to Unity
-                            response = json.dumps(action) + "END_OF_MESSAGE"
-                            self.client_socket.sendall(response.encode("utf-8"))
+                                # Send action back to Unity
+                                response = json.dumps(action) + "END_OF_MESSAGE"
+                                self.client_socket.sendall(response.encode("utf-8"))
                         except json.JSONDecodeError:
                             print("Error decoding JSON from Unity")
                         except Exception as e:
@@ -1630,8 +1630,6 @@ class UnityVRInterface:
     def _sirastatus_event_handler(self):
         with connect(
             "ws://127.0.0.1:6557/socket",
-            open_timeout=None,
-            ssl_handshake_timeout=None,
         ) as ws:
             for message in ws:
                 message = json.loads(message)
