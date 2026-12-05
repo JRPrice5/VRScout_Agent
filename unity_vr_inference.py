@@ -37,7 +37,9 @@ clr.AddReference(
 )
 from ReplayDownloads import Program
 
-beatmap_dir = f"C:\\Users\\johnr\\BSManager\\BSInstances\\1.41.1\\Beat Saber_Data\\CustomLevels"
+beatmap_dir = (
+    f"C:\\Users\\johnr\\BSManager\\BSInstances\\1.41.1\\Beat Saber_Data\\CustomLevels"
+)
 
 import UnityPy
 from omegaconf import OmegaConf
@@ -442,29 +444,6 @@ class UnityVRInterface:
         if self.policy_class == "ACT":
             # ACT policy configuration with DETR required parameters
             cfg = OmegaConf.structured(RootConfig)
-            policy_config = {
-                "action_dim": len(self.stats["qpos_mean"]),
-                "num_queries": self.chunk_size,
-                "kl_weight": self.kl_weight,
-                "hidden_dim": self.hidden_dim,
-                "dim_feedforward": self.dim_feedforward,
-                "lr": self.lr,
-                "lr_backbone": self.lr_backbone,
-                "backbone": self.backbone,
-                "enc_layers": self.enc_layers,
-                "dec_layers": self.dec_layers,
-                "nheads": self.nheads,
-                "chunk_size": self.chunk_size,
-                # Add DETR required parameters
-                "ckpt_dir": self.ckpt_dir,
-                "policy_class": self.policy_class,
-                "task_name": self.task_name,
-                "seed": self.seed,
-                "num_epochs": self.num_epochs,
-                "camera_names": self.camera_names,
-                "activation": self.activation,
-                "audio_history_len": self.audio_history_len,
-            }
             policy = ACTPolicy(cfg)
         else:
             raise ValueError(f"Unsupported policy class: {self.policy_class}")
@@ -1182,13 +1161,17 @@ class UnityVRInterface:
                 # Only query the policy when needed based on query_frequency
                 time_index = self.timestep % self.query_frequency
                 if time_index == 0:
-                    all_actions = self.policy(metadata, window, qpos, obstacle_mask=mask)
+                    all_actions = self.policy(
+                        metadata, window, qpos, obstacle_mask=mask
+                    )
                     self.last_actions = all_actions  # Store for future timesteps
                 else:
                     # Use previously computed actions if not querying on this timestep
                     if self.last_actions is None:
                         # First timestep or in case there's no previous action
-                        all_actions = self.policy(metadata, window, qpos, obstacle_mask=mask)
+                        all_actions = self.policy(
+                            metadata, window, qpos, obstacle_mask=mask
+                        )
                         self.last_actions = all_actions
                         time_index = 0
                     else:
