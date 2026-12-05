@@ -37,9 +37,9 @@ clr.AddReference(
 )
 from ReplayDownloads import Program
 
-beatmap_dir = (
-    f"C:\\Users\\johnr\\BSManager\\BSInstances\\1.41.1\\Beat Saber_Data\\CustomLevels"
-)
+beat_saber_data_dir = "C:\\Users\\johnr\\BSManager\\BSInstances\\1.41.1\\Beat Saber_Data"
+beatmap_dir = os.path.join(beat_saber_data_dir, "CustomLevels")
+builtin_levels_dir = os.path.join(beat_saber_data_dir, "StreamingAssets", "BeatmapLevelsData")
 
 import UnityPy
 from omegaconf import OmegaConf
@@ -1669,7 +1669,7 @@ def get_obstacles(message):
             elements=np.asarray(obstacles.Item1), walls=np.asarray(obstacles.Item2)
         )
     else:
-        filepath = f"/mnt/c/Users/johnr/BSManager/BSInstances/1.41.1/Beat Saber_Data/StreamingAssets/BeatmapLevelsData/{id}"
+        filepath = os.path.join(builtin_levels_dir, id)
         if os.path.exists(filepath):
             file = UnityPy.load(filepath)
             for obj in file.objects:
