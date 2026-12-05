@@ -53,12 +53,13 @@ class ACTPolicy(nn.Module):
             loss_dict["loss"] = continuous_loss + loss_dict["kl"] * self.kl_weight
             return loss_dict
         else:  # inference time
-            a_hat, stats = self.model(
-                torch.tensor(metadata, device="cuda"),
-                torch.tensor(obstacle_data, device="cuda"),
-                torch.tensor(qpos, device="cuda"),
-                torch.tensor(obstacle_mask, device="cuda"),
-            )  # no action, sample from prior
+            with torch.inference_mode():
+                a_hat, stats = self.model(
+                    torch.tensor(metadata, dtype=torch.float, device="cuda"),
+                    torch.tensor(obstacle_data, dtype=torch.float, device="cuda"),
+                    torch.tensor(qpos, dtype=torch.float, device="cuda"),
+                    torch.tensor(obstacle_mask, dtype=torch.float, device="cuda"),
+                )  # no action, sample from prior
 
             return a_hat
 
