@@ -157,11 +157,20 @@ class DETRVAE(nn.Module):
         print(f"metadata shape: {torch.unsqueeze(metadata_embed, 1).shape}")
         print(f"qpos shape: {qpos_embed.shape}")
         print(f"latent shape: {torch.unsqueeze(latent_input, 1).shape}")
+        # obstacles shape: torch.Size([1, 200, 256))
+        # metadata shape: torch.Size([1, 1, 256])
+        #
+        # qpos shape: torgh.Size([1, 1, 256)
+        #
+        # latent shape: torch.Size([1, 1, 256])
+        # obstacles mask shape: torch.Size([1, 200, 256])
 
         decoder_input = torch.cat(
             [
-                obstacles_embed,
-                torch.unsqueeze(metadata_embed, 1),
+                obstacles_embed if is_training else obstacles_embed[:, None],
+                torch.unsqueeze(metadata_embed, 1)
+                if is_training
+                else metadata_embed[:, :, None],
                 qpos_embed,
                 torch.unsqueeze(latent_input, 1),
             ],
@@ -172,7 +181,7 @@ class DETRVAE(nn.Module):
             device = "cuda"
         obstacle_mask = torch.cat(
             [
-                obstacle_mask,
+                obstacle_mask[:, None],
                 torch.zeros((batch_size, 3), device=device, dtype=bool),
             ],
             axis=1,
