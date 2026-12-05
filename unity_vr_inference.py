@@ -40,6 +40,7 @@ from ReplayDownloads import Program
 import UnityPy
 from omegaconf import OmegaConf
 from act_bs.config.root import RootConfig
+from act_bs.agent.data_utils import get_obs_window
 import asyncio
 from websockets.asyncio.client import connect
 import numpy as np
@@ -51,6 +52,8 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 # Import ACT modules
 from action_io import postprocess_action_to_env, preprocess_qpos
 from policy import ACTPolicy
+
+cfg = OmegaConf.structured(RootConfig)
 
 
 # TODO: Eliminate non-pose inputs
@@ -167,6 +170,8 @@ class UnityVRInterface:
             input_sample_rate: Default input sample rate if not provided by client
             audio_history_len: Number of audio embeddings to stack
         """
+        self.obstacles = None
+        self.metadata = None
         self.host = host
         self.port = port
         self.camera_names = camera_names
@@ -1079,6 +1084,10 @@ class UnityVRInterface:
                         # Process the message
                         try:
                             state_data = json.loads(message.decode("utf-8"))
+                            # Expected keys:
+                            # - 'qpos': List of joint positions/state variables
+                            # - 'image': Base64 encoded image data or dictionary of images
+                            # - 'timestep': Client timestep for synchronization
 
                             # Use client timestep for synchronization if available
                             if "timestep" in state_data:
@@ -1089,7 +1098,9 @@ class UnityVRInterface:
                                 # This is a toggle-only message, no response needed
                                 continue
 
-                            action = self._process_state_and_get_action(state_data)
+                            action = self._process_state_and_get_action(
+                                obstacles, metadata, state_data["qpos"]
+                            )
 
                             # Send action back to Unity
                             response = json.dumps(action) + "END_OF_MESSAGE"
@@ -1123,44 +1134,39 @@ class UnityVRInterface:
                 self.client_socket.close()
                 self.client_socket = None
 
-    def _process_state_and_get_action(self, state_data):
+    def _process_state_and_get_action(self, obstacles, metadata, qpos):
         """
         Process state data from Unity and get action from policy
 
         Args:
-            state_data: Dictionary containing state information from Unity
-                Expected keys:
-                - 'qpos': List of joint positions/state variables
-                - 'image': Base64 encoded image data or dictionary of images
-                - 'timestep': Client timestep for synchronization
 
         Returns:
             Dictionary containing action data to send back to Unity
         """
         with torch.inference_mode():
             # Extract and preprocess qpos using shared utility
-            qpos_numpy = np.array(state_data["qpos"], dtype=np.float32)
+            qpos_numpy = np.array(qpos, dtype=np.float32)
             qpos = preprocess_qpos(qpos_numpy, self.stats).cuda().unsqueeze(0)
-
-            # Process image data
-            # TODO: convert curr_image to game state
-            curr_image = self._process_image_data(state_data)
-
-            # Process audio data
-            curr_audio = self._process_audio_data(state_data)
+            njs = metadata[0] * 30
+            jd = metadata[1] * 30
+            window, mask = get_obs_window(cfg, obstacles, jd, njs, self.timestep)
+            window, mask = (
+                torch.from_numpy(window).cuda(),
+                torch.from_numpy(mask).cuda(),
+            )
 
             # Get action from policy
             if self.policy_class == "ACT":
                 # Only query the policy when needed based on query_frequency
                 time_index = self.timestep % self.query_frequency
                 if time_index == 0:
-                    all_actions = self.policy(qpos, curr_image, audio=curr_audio)
+                    all_actions = self.policy(metadata, window, qpos, mask)
                     self.last_actions = all_actions  # Store for future timesteps
                 else:
                     # Use previously computed actions if not querying on this timestep
                     if self.last_actions is None:
                         # First timestep or in case there's no previous action
-                        all_actions = self.policy(qpos, curr_image, audio=curr_audio)
+                        all_actions = self.policy(metadata, window, qpos, mask)
                         self.last_actions = all_actions
                         time_index = 0
                     else:
@@ -1600,12 +1606,17 @@ class UnityVRInterface:
 
         return image_data
 
-    async def get_obstacles_and_metadata(self):
-        async with connect("ws://172.18.192.1:6557/socket") as ws:
+    async def update_state(self):
+        async with connect(
+            "ws://127.0.0.1:6557/socket",
+            open_timeout=None,
+            ssl_handshake_timeout=None,
+        ) as ws:
             async for message in ws:
                 message = json.loads(message)
                 if message["event"] == "songStart":
-                    return get_obstacles(message), get_metadata(message)
+                    self.obstacles = get_obstacles(message)
+                    self.metadata = get_metadata(message)
 
 
 def get_obstacles(message):
@@ -1986,9 +1997,6 @@ def main():
         input_sample_rate=args.input_sample_rate,
         audio_history_len=args.audio_history_len,
     )
-
-    obstacles, metadata = asyncio.run(interface.get_obstacles_and_metadata())
-    print(obstacles.shape, metadata.shape)
     interface.start_server()
 
 

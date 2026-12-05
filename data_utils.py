@@ -89,8 +89,8 @@ class EpisodicDataset(torch.utils.data.Dataset):
 
             try:
                 anchor_t = action_window[0, self.cfg.data.action_t_idx]
-                obstacle_window, obstacle_mask = self._get_obs_window(
-                    obstacles, jd, njs, anchor_t
+                obstacle_window, obstacle_mask = get_obs_window(
+                    self.cfg, obstacles, jd, njs, anchor_t
                 )
                 valid_window = True
             except ValueError:
@@ -102,37 +102,38 @@ class EpisodicDataset(torch.utils.data.Dataset):
 
         return action_window, frame_id, obstacle_window, obstacle_mask
 
-    def _get_obs_window(self, obstacles, jd, njs, anchor_t):
-        window = []
-        spawn_t = anchor_t + jd / (2 * njs)
-        max_obs = self.cfg.data.max_obstacles
-        padded_window = np.zeros((max_obs, self.cfg.data.obstacle_length))
-        mask = np.zeros(len(padded_window))
 
-        for i in range(0, len(obstacles), 1):
-            obstacle = obstacles[i]
-            start_t = obstacle[self.cfg.data.obs_t_idx]
-            end_t = obstacle[27]
+def get_obs_window(cfg, obstacles, jd, njs, anchor_t):
+    window = []
+    spawn_t = anchor_t + jd / (2 * njs)
+    max_obs = cfg.data.max_obstacles
+    padded_window = np.zeros((max_obs, cfg.data.obstacle_length))
+    mask = np.zeros(len(padded_window))
 
-            if start_t > spawn_t:
-                continue
+    for i in range(0, len(obstacles), 1):
+        obstacle = obstacles[i]
+        start_t = obstacle[cfg.data.obs_t_idx]
+        end_t = obstacle[27]
 
-            if (
-                (anchor_t <= start_t <= spawn_t)
-                or (anchor_t <= end_t <= spawn_t)
-                or (start_t <= anchor_t and end_t >= spawn_t)
-            ):
-                window.append(obstacle)
+        if start_t > spawn_t:
+            continue
 
-        if len(window) > max_obs:
-            raise ValueError(f"number of obstacles in window exceeded {max_obs}")
+        if (
+            (anchor_t <= start_t <= spawn_t)
+            or (anchor_t <= end_t <= spawn_t)
+            or (start_t <= anchor_t and end_t >= spawn_t)
+        ):
+            window.append(obstacle)
 
-        if len(window) == 0:
-            return padded_window, np.ones(len(padded_window), dtype=bool)
-        else:
-            mask[len(window) :] = 1
-            padded_window[: len(window), :] = np.array(window)
-            return padded_window, mask.astype(bool)
+    if len(window) > max_obs:
+        raise ValueError(f"number of obstacles in window exceeded {max_obs}")
+
+    if len(window) == 0:
+        return padded_window, np.ones(len(padded_window), dtype=bool)
+    else:
+        mask[len(window) :] = 1
+        padded_window[: len(window), :] = np.array(window)
+        return padded_window, mask.astype(bool)
 
 
 def read_actions(replay_path):
