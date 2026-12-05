@@ -1634,10 +1634,13 @@ class UnityVRInterface:
             for message in ws:
                 message = json.loads(message)
                 if message["event"] == "songStart":
+                    print("song start")
                     self.song_start = time.perf_counter()
                     self.obstacles = get_obstacles(message)
                     self.metadata = get_metadata(message)
                     self.timescale = get_timescale(message)
+                elif message["event"] == "hello":
+                    print("hello")
                 elif message["event"] == "pause":
                     pass
                 elif message["event"] == "resume":
