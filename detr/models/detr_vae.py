@@ -157,9 +157,9 @@ class DETRVAE(nn.Module):
         decoder_input = torch.cat(
             [
                 obstacles_embed,
-                torch.unsqueeze(metadata_embed, 1),
+                torch.unsqueeze(metadata_embed, 1) if is_training else metadata_embed,
                 qpos_embed,
-                torch.unsqueeze(latent_input, 1),
+                torch.unsqueeze(latent_input, 1) if is_training else latent_input,
             ],
             axis=1,
         )
