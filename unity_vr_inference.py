@@ -78,6 +78,7 @@ class UnityVRInterface:
         camera_names=["camera1"],
         temporal_agg=True,
         ckpt_dir=None,
+        compile_policy=False,
         task_name="default_task",
         seed=0,
         num_epochs=100,
@@ -233,6 +234,7 @@ class UnityVRInterface:
 
         # Store DETR required parameters
         self.ckpt_dir = ckpt_dir
+        self.compile_policy = compile_policy
         self.task_name = task_name
         self.seed = seed
         self.num_epochs = num_epochs
@@ -460,13 +462,10 @@ class UnityVRInterface:
         policy.cuda()
         policy.eval()
 
-        # Optionally compile the model for faster inference (PyTorch 2.0+)
-        if hasattr(torch, "compile"):
-            try:
-                policy = torch.compile(policy)
-            except Exception as e:
-                # Fall back gracefully if compile is unsupported on this system
-                print(f"torch.compile failed, continuing without compile: {e}")
+        # torch.compile is lazy: it only fails (e.g. no Triton on Windows) on the
+        # first forward pass, so it is opt-in via --compile rather than try/except.
+        if self.compile_policy:
+            policy = torch.compile(policy)
 
         return policy
 
@@ -1977,6 +1976,12 @@ def main():
         help="Number of audio embeddings to stack",
     )
 
+    parser.add_argument(
+        "--compile",
+        action="store_true",
+        help="torch.compile the policy (needs Triton; on Windows install triton-windows)",
+    )
+
     # Dynamic component toggle arguments
     # parser.add_argument('--enable_dynamic_window_size', action='store_true', help='Enable dynamic window size adjustment')
     # parser.add_argument('--enable_dynamic_decay_factor', action='store_true', help='Enable dynamic decay factor adjustment')
@@ -1995,6 +2000,7 @@ def main():
         camera_names=args.camera_names,
         temporal_agg=args.temporal_agg,
         ckpt_dir=args.ckpt_dir,
+        compile_policy=args.compile,
         task_name=args.task_name,
         seed=args.seed,
         num_epochs=args.num_epochs,
