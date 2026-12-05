@@ -153,13 +153,17 @@ class DETRVAE(nn.Module):
 
         metadata_embed = self.metadata_proj(metadata)
         obstacles_embed = self.obstacle_proj(obstacles)
+        print(f"obstacles shape: {obstacles_embed.shape}")
+        print(f"metadata shape: {torch.unsqueeze(metadata_embed, 1)}")
+        print(f"qpos shape: {qpos_embed}")
+        print(f"latent shape: {torch.unsqueeze(latent_input, 1)}")
 
         decoder_input = torch.cat(
             [
                 obstacles_embed,
-                torch.unsqueeze(metadata_embed, 1) if is_training else metadata_embed,
+                torch.unsqueeze(metadata_embed, 1),
                 qpos_embed,
-                torch.unsqueeze(latent_input, 1) if is_training else latent_input,
+                torch.unsqueeze(latent_input, 1),
             ],
             axis=1,
         )
@@ -173,6 +177,7 @@ class DETRVAE(nn.Module):
             ],
             axis=1,
         )
+        print(f"obstacles mask shape: {obstacles_embed.shape}")
 
         hidden_state = self.decoder(
             decoder_input,
