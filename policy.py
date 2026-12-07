@@ -31,7 +31,6 @@ class ACTPolicy(nn.Module):
         obstacle_data,
         qpos,
         actions=None,
-        obstacle_mask=None,
     ):
         # Convert inputs to float32 to match model weights
         qpos = qpos.float()
@@ -39,7 +38,7 @@ class ACTPolicy(nn.Module):
             actions = actions[:, : self.model.num_queries].float()
 
             a_hat, (mu, logvar, prior_mu, prior_logvar) = self.model(
-                metadata, obstacle_data, qpos, actions, obstacle_mask
+                metadata, obstacle_data, qpos, actions
             )
             total_kld, dim_wise_kld, mean_kld = kl_divergence(
                 mu, logvar, prior_mu, prior_logvar
@@ -65,7 +64,6 @@ class ACTPolicy(nn.Module):
         obstacle_data,
         qpos,
         actions,
-        obstacle_mask=None,
         out_mode: str = "dist",
     ):
         """

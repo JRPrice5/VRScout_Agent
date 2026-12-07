@@ -188,17 +188,16 @@ def train_bc(train_dataloader, val_dataloader, cfg):
             policy.eval()
             epoch_dicts = []
             for batch_idx, data in enumerate(val_dataloader):
-                metadata, obstacle_data, qpos, action, obstacle_mask = data
+                metadata, obstacle_data, qpos, action = data
                 if torch.cuda.is_available():
-                    metadata, obstacle_data, qpos, action, obstacle_mask = (
+                    metadata, obstacle_data, qpos, action = (
                         metadata.cuda(),
                         obstacle_data.cuda(),
                         qpos.cuda(),
                         action.cuda(),
-                        obstacle_mask.cuda(),
                     )
 
-                loss_dict = policy(metadata, obstacle_data, qpos, action, obstacle_mask)
+                loss_dict = policy(metadata, obstacle_data, qpos, action)
                 run.log(
                     {
                         "val/continuous (steps)": loss_dict["continuous_l1"],
@@ -234,14 +233,13 @@ def train_bc(train_dataloader, val_dataloader, cfg):
         optimizer.zero_grad()
         current_epoch_train = []
         for batch_idx, data in enumerate(train_dataloader):
-            metadata, obstacle_data, qpos, action, obstacle_mask = data
+            metadata, obstacle_data, qpos, action = data
             if torch.cuda.is_available():
-                metadata, obstacle_data, qpos, action, obstacle_mask = (
+                metadata, obstacle_data, qpos, action = (
                     metadata.cuda(),
                     obstacle_data.cuda(),
                     qpos.cuda(),
                     action.cuda(),
-                    obstacle_mask.cuda(),
                 )
             if batch_idx == 0:
                 print(
@@ -249,7 +247,7 @@ def train_bc(train_dataloader, val_dataloader, cfg):
                 )
 
             optimizer.zero_grad()
-            loss_dict = policy(metadata, obstacle_data, qpos, action, obstacle_mask)
+            loss_dict = policy(metadata, obstacle_data, qpos, action)
             loss = loss_dict["loss"]
             run.log(
                 {

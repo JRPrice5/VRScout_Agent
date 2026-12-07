@@ -324,7 +324,7 @@ class UnityVRInterface:
 
         # Initialize temporal aggregation variables if needed
         if self.temporal_agg:
-            self.action_dim = len(self.stats["qpos_mean"])
+            self.action_dim = len(self.stats["qpos_mean"]) - 1
             self.prediction_buffer = (
                 None  # Will store predictions from past policy calls
             )
@@ -1153,11 +1153,9 @@ class UnityVRInterface:
             njs = metadata[0] * 30
             jd = metadata[1] * 30
             anchor_time = self.get_anchor_time()
-            window, mask = get_obs_window(cfg, obstacles, jd, njs, anchor_time)
-            window, mask = (
-                torch.from_numpy(window).cuda().to(torch.float),
-                torch.from_numpy(mask).cuda().to(torch.float),
-            )
+
+            window = get_obs_window(cfg, obstacles, jd, njs, anchor_time)
+            window = (torch.from_numpy(window).cuda().to(torch.float),)
 
             # Get action from policy
             if self.policy_class == "ACT":
@@ -1168,7 +1166,6 @@ class UnityVRInterface:
                         torch.from_numpy(metadata).cuda().to(torch.float),
                         window,
                         qpos.to(torch.float),
-                        obstacle_mask=mask,
                     )
                     print(f"all actions: {all_actions}")
                     self.last_actions = all_actions  # Store for future timesteps
@@ -1180,7 +1177,6 @@ class UnityVRInterface:
                             torch.from_numpy(metadata).cuda(),
                             window,
                             qpos,
-                            obstacle_mask=mask,
                         )
                         print(f"all actions: {all_actions}")
                         self.last_actions = all_actions
@@ -1702,8 +1698,8 @@ def get_metadata(message):
 
     return np.array(
         [
-            int(njs) / 30 * timescale,
-            int(jd) / 30,
+            float(njs) / 30 * timescale,
+            float(jd) / 30,
             float(height),
             int(pm),
             int(sc),

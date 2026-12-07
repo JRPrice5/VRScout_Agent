@@ -72,10 +72,9 @@ class DETRVAE(nn.Module):
         self.action_head = nn.Linear(self.hidden_dim, action_dim)
         self.query_embed = nn.Embedding(num_queries, self.hidden_dim)
 
-        self.qpos_proj = nn.Linear(action_dim - 1, self.hidden_dim)
+        self.qpos_proj = nn.Linear(action_dim + 1, self.hidden_dim)
         self.obstacle_proj = nn.Linear(obstacle_dim, self.hidden_dim)
         self.metadata_proj = nn.Linear(metadata_dim, self.hidden_dim)
-        self.pos = torch.nn.Embedding(max_obs + 3, self.hidden_dim)
 
         # encoder extra parameters
         self.latent_dim = 32  # final size of latent z
@@ -86,10 +85,6 @@ class DETRVAE(nn.Module):
         self.latent_proj = nn.Linear(
             self.hidden_dim, self.latent_dim * 2
         )  # project hidden state to latent std, var
-        self.register_buffer(
-            "pos_table",
-            get_sinusoid_encoding_table(1 + 1 + num_queries, self.hidden_dim),
-        )  # [CLS], qpos, a_seq
 
         # Print action_dim for debugging purpose
         print(f"[PolicyVAE] State dimension: {action_dim}")
@@ -98,11 +93,12 @@ class DETRVAE(nn.Module):
         self.latent_out_proj = nn.Linear(
             self.latent_dim, self.hidden_dim
         )  # project latent sample to embedding
-        self.additional_pos_embed = nn.Embedding(
-            2, self.hidden_dim
-        )  # learned position embedding for proprio, latent
+        self.register_buffer(
+            "pos_table",
+            get_sinusoid_encoding_table(1 + 1 + num_queries, self.hidden_dim),
+        )  # [CLS], qpos, a_seq
 
-    def forward(self, metadata, obstacles, qpos, actions=None, obstacle_mask=None):
+    def forward(self, metadata, obstacles, qpos, actions=None, obs_padding_mask=None):
         """
         metadata: batch, state
         obstacle_data: batch, obs_window, obstacle_dim
@@ -121,7 +117,7 @@ class DETRVAE(nn.Module):
         if is_training:
             # project action sequence to embedding dim, and concat with a CLS token
             action_embed = self.encoder_action_proj(
-                actions
+                actions,
             )  # (bs, seq, self.hidden_dim)
             cls_embed = self.cls_embed.weight  # (1, self.hidden_dim)
             cls_embed = torch.unsqueeze(cls_embed, dim=0).repeat(
@@ -137,6 +133,7 @@ class DETRVAE(nn.Module):
             # obtain position embedding
             pos_embed = self.pos_table.clone().detach()
             pos_embed = pos_embed.permute(1, 0, 2)  # (seq+1, 1, hidden_dim)
+            # query model
             # query model
             encoder_output = self.encoder(encoder_input, pos=pos_embed)
             encoder_output = encoder_output[0]  # take cls output only
@@ -168,21 +165,19 @@ class DETRVAE(nn.Module):
         device = "cpu"
         if torch.cuda.is_available():
             device = "cuda"
-        obstacle_mask = torch.cat(
+
+        src_padding_mask = torch.cat(
             [
-                obstacle_mask.unsqueeze(0)
-                if len(obstacle_mask.shape) != 2
-                else obstacle_mask,
+                obs_padding_mask.unsqueeze(0)
+                if len(obs_padding_mask.shape) != 2
+                else obs_padding_mask,
                 torch.zeros((batch_size, 3), device=device, dtype=bool),
             ],
             axis=1,
         )
 
         hidden_state = self.decoder(
-            decoder_input,
-            obstacle_mask,
-            self.query_embed.weight,
-            self.pos.weight,
+            decoder_input, self.query_embed.weight, obs_padding_mask=src_padding_mask
         )[
             0
         ]  # src,mask,query_embed,pos_embed,latent_input,proprio_input,additional_pos_embed
@@ -234,17 +229,17 @@ def build(cfg):
     )
 
     dummy = next(iter(dummy_dataloader))
-    metadata, obstacle_data, qpos, action, obstacle_mask = dummy
+    metadata, obstacle_data, qpos, action = dummy
     if torch.cuda.is_available():
         model.cuda()
-        metadata, obstacle_data, qpos, action, obstacle_mask = (
+        (
             metadata.cuda(),
             obstacle_data.cuda(),
             qpos.cuda(),
             action.cuda(),
-            obstacle_mask.cuda(),
         )
-    model(metadata, obstacle_data, qpos, action, obstacle_mask)
+    else:
+        model(metadata, obstacle_data, qpos, action)
 
     n_parameters = sum(p.numel() for p in model.parameters() if p.requires_grad)
     print("number of parameters: %.2fM" % (n_parameters / 1e6,))

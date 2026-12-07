@@ -1,12 +1,13 @@
 import os
 from tqdm import tqdm
 import random
-import logging
 
 import h5py
 import numpy as np
 import torch
 from act_bs.config.root import RootConfig
+from act_bs.data_pipeline.utils import get_actions_from_poses
+from act_bs.agent.custom_collate import collate_obstacles as collate_fn
 from omegaconf import OmegaConf
 from torch.utils.data import DataLoader
 from sklearn.preprocessing import StandardScaler
@@ -28,19 +29,17 @@ class EpisodicDataset(torch.utils.data.Dataset):
 
     def __getitem__(self, index):
         dataset_path = os.path.join(self.dataset_dir, self.episodes[index])
-        metadata, obstacles, qpos, actions = read_replay(dataset_path)
-        njs = metadata[0] * 30
-        jd = metadata[1] * 30
+        metadata, obstacles, poses, actions = read_replay(dataset_path)
+        jd, njs = get_jd_and_njs(metadata)
 
-        action_window, action_id, obstacle_window, obstacle_mask = (
-            self._get_random_sample(actions, obstacles, jd, njs)
+        obstacle_window, action_window, pose = get_random_sample(
+            actions, poses, obstacles, jd, njs
         )
 
         metadata = torch.from_numpy(metadata).float()
-        qpos_data = torch.from_numpy(qpos[action_id]).float()
+        pose_data = torch.from_numpy(pose).float()
         action_data = torch.from_numpy(action_window).float()
         obstacle_data = torch.from_numpy(obstacle_window).float()
-        obstacle_mask = torch.from_numpy(obstacle_mask).bool()
 
         # Convert numpy arrays to torch tensors and ensure float32 dtype
         action_mean = torch.tensor(self.norm_stats["action_mean"], dtype=torch.float32)
@@ -50,65 +49,20 @@ class EpisodicDataset(torch.utils.data.Dataset):
         action_data = (action_data - action_mean) / action_std
 
         # Normalize qpos as before with explicit dtype control
-        qpos_mean = torch.tensor(self.norm_stats["qpos_mean"], dtype=torch.float32)
-        qpos_std = torch.tensor(self.norm_stats["qpos_std"], dtype=torch.float32)
-        qpos_data = (qpos_data - qpos_mean) / qpos_std
+        pose_mean = torch.tensor(self.norm_stats["qpos_mean"], dtype=torch.float32)
+        pose_std = torch.tensor(self.norm_stats["qpos_std"], dtype=torch.float32)
+        pose_data = (pose_data - pose_mean) / pose_std
 
-        return metadata, obstacle_data, qpos_data, action_data, obstacle_mask
+        return metadata, obstacle_data, pose_data, action_data
 
-    def _is_contiguous_actions(self, actions):
-        """Checks whether each action timestamp are within x of each other"""
-        return np.all(np.diff(actions[:, 0]) > 0) and np.all(
-            np.diff(actions[:, 0]) < (2 / self.cfg.model.sample_rate)
-        )
 
-    def _get_random_sample(self, actions, obstacles, jd, njs):
-        window_len = self.cfg.model.chunk_size
-        frame_count = actions.shape[0]
-
-        frame_id = 0
-        action_window = np.zeros(
-            (window_len, self.cfg.data.action_length), dtype=np.float32
-        )
-
-        obstacle_window = None
-        obstacle_mask = None
-        valid_window = False
-        n_retries = 0
-        while (
-            not self._is_contiguous_actions(action_window)
-            or np.all(action_window == 0)
-            or not valid_window
-        ) and n_retries < 100:
-            # Pick random frame within replay
-            frame_id = random.randint(0, frame_count - window_len)
-
-            # Populate action window
-            for i in range(window_len):
-                action_window[i] = actions[frame_id + i]
-
-            try:
-                anchor_t = action_window[0, self.cfg.data.action_t_idx]
-                obstacle_window, obstacle_mask = get_obs_window(
-                    self.cfg, obstacles, jd, njs, anchor_t
-                )
-                valid_window = True
-            except ValueError:
-                valid_window = False
-            n_retries += 1
-
-        if n_retries == 100:
-            raise RuntimeError("Exceeded get item retries")
-
-        return action_window, frame_id, obstacle_window, obstacle_mask
+def get_jd_and_njs(metadata):
+    return metadata[1] * 30, metadata[0] * 30
 
 
 def get_obs_window(cfg, obstacles, jd, njs, anchor_t):
     window = []
     spawn_t = anchor_t + jd / (2 * njs)
-    max_obs = cfg.data.max_obstacles
-    padded_window = np.zeros((max_obs, cfg.data.obstacle_length))
-    mask = np.zeros(len(padded_window))
 
     for i in range(0, len(obstacles), 1):
         obstacle = obstacles[i]
@@ -125,66 +79,56 @@ def get_obs_window(cfg, obstacles, jd, njs, anchor_t):
         ):
             window.append(obstacle)
 
-    if len(window) > max_obs:
-        raise ValueError(f"number of obstacles in window exceeded {max_obs}")
-
-    if len(window) == 0:
-        return padded_window, np.ones(len(padded_window), dtype=bool)
-    else:
-        mask[len(window) :] = 1
-        padded_window[: len(window), :] = np.array(window)
-        return padded_window, mask.astype(bool)
+    return np.array(window)
 
 
-def read_actions(replay_path):
+def read_poses(replay_path):
     with h5py.File(replay_path, "r") as root:
-        actions = root["/actions"][:]
+        poses = root["/poses"][:]
 
-    return actions
+    return poses
 
 
 def read_replay(replay_path):
     with h5py.File(replay_path, "r") as root:
         metadata = root["/metadata"][:]
         obstacles = root["/obstacles"][:]
-        actions = root["/actions"][:]
-        qpos = np.vstack((actions[0, 1:][None, ...], actions[0:, 1:]))
+        poses = root["/poses"][:]
+        actions = get_actions_from_poses(poses)
 
     return (
         metadata,
         obstacles,
-        qpos,
+        poses,
         actions,
     )
 
 
-def get_norm_stats(dataset_dir, num_episodes, episodes):
+def get_norm_stats(dataset_dir, episodes):
     """Compute normalization stats over specified episodes.
 
     Backward compatible: if episode_ids is None, falls back to range(num_episodes).
     """
     scaler = StandardScaler()
     for i, episode in tqdm(
-        enumerate(episodes), desc="getting norm stats", total=num_episodes
+        enumerate(episodes), desc="getting norm stats", total=len(episodes)
     ):
-        if i == num_episodes - 1:
-            break
         path = os.path.join(dataset_dir, episode)
-        scaler.partial_fit(read_actions(path))
+        scaler.partial_fit(read_poses(path))
 
     # normalize action data
-    action_mean = scaler.mean_
+    pose_mean = scaler.mean_
     n = scaler.n_samples_seen_
-    action_std = np.maximum(np.sqrt(scaler.var_ * n / (n - 1)), 1e-2)
+    pose_std = np.maximum(np.sqrt(scaler.var_ * n / (n - 1)), 1e-2)
 
-    qpos_mean = action_mean[1:]
-    qpos_std = action_std[1:]
+    action_mean = pose_mean[1:]
+    action_std = pose_std[1:]
 
     stats = {
         "action_mean": action_mean.squeeze(),
         "action_std": action_std.squeeze(),
-        "qpos_mean": qpos_mean.squeeze(),
-        "qpos_std": qpos_std.squeeze(),
+        "qpos_mean": pose_mean.squeeze(),
+        "qpos_std": pose_std.squeeze(),
     }
 
     return stats
@@ -197,7 +141,7 @@ def fits_replay_schema(dataset_dir, filename):
     """
     with h5py.File(os.path.join(dataset_dir, filename), "r") as f:
         k = f.keys()
-        return "actions" in k and "obstacles" in k and "metadata" in k
+        return "poses" in k and "obstacles" in k and "metadata" in k
 
 
 def load_data(
@@ -217,10 +161,8 @@ def load_data(
     if dummy_load:
         episodes = get_hdf5_filenames(dataset_dir, [1])
         norm_stats = {"action_mean": 0, "action_std": 1, "qpos_mean": 0, "qpos_std": 1}
-
         dummy_dataset = EpisodicDataset(dataset_dir, norm_stats, num_queries, episodes)
-
-        dummy_dataloader = DataLoader(dummy_dataset)
+        dummy_dataloader = DataLoader(dummy_dataset, collate_fn=collate_fn)
         return dummy_dataloader, None, None
 
     print(f"\nData from: {dataset_dir}\n")
@@ -235,7 +177,6 @@ def load_data(
     # obtain normalization stats from TRAIN EPISODES ONLY
     norm_stats = get_norm_stats(
         dataset_dir,
-        num_episodes=num_episodes,
         episodes=train_episodes,
     )
 
@@ -260,6 +201,7 @@ def load_data(
         num_workers=n_workers,
         prefetch_factor=prefetch_factor,
         persistent_workers=True,
+        collate_fn=collate_fn,
     )
     val_dataloader = DataLoader(
         val_dataset,
@@ -269,6 +211,7 @@ def load_data(
         num_workers=n_workers,
         prefetch_factor=prefetch_factor,
         persistent_workers=True,
+        collate_fn=collate_fn,
     )
 
     return train_dataloader, val_dataloader, norm_stats
@@ -312,3 +255,48 @@ def get_hdf5_filenames(dataset_dir, indices=None):
             episodes.append(file)
 
     return episodes
+
+
+def is_contiguous_poses(poses):
+    """Checks whether each action timestamp are within x of each other"""
+    return np.all(np.diff(poses[:, 0]) > 0) and np.all(
+        np.diff(poses[:, 0]) < (2 / cfg.model.sample_rate)
+    )
+
+
+def get_random_sample(actions, poses, obstacles, jd, njs):
+    window_len = cfg.model.chunk_size
+    frame_count = actions.shape[0]
+
+    frame_id = 0
+    action_window = np.zeros((window_len, cfg.data.action_length), dtype=np.float32)
+    pose_window = np.zeros((window_len, cfg.data.action_length + 1), dtype=np.float32)
+
+    obstacle_window = None
+    valid_window = False
+    n_retries = 0
+    while (
+        not is_contiguous_poses(pose_window)
+        or np.all(pose_window == 0)
+        or not valid_window
+    ) and n_retries < 100:
+        # Pick random frame within replay
+        frame_id = random.randint(0, frame_count - window_len)
+
+        # Populate pose window
+        for i in range(window_len):
+            pose_window[i] = poses[frame_id + i]
+            action_window[i] = actions[frame_id + i]
+
+        try:
+            anchor_t = poses[frame_id, 0]
+            obstacle_window = get_obs_window(cfg, obstacles, jd, njs, anchor_t)
+            valid_window = True
+        except ValueError:
+            valid_window = False
+        n_retries += 1
+
+    if n_retries == 100:
+        raise RuntimeError("Exceeded get item retries")
+
+    return obstacle_window, action_window, poses[frame_id, :]
