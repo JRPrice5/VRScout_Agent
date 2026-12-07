@@ -1,12 +1,10 @@
 import os
 from tqdm import tqdm
 import random
-
 import h5py
 import numpy as np
 import torch
 from act_bs.config.root import RootConfig
-from act_bs.data_pipeline.utils import get_actions_from_poses
 from act_bs.agent.custom_collate import collate_obstacles as collate_fn
 from omegaconf import OmegaConf
 from torch.utils.data import DataLoader
@@ -60,7 +58,7 @@ def get_jd_and_njs(metadata):
     return metadata[1] * 30, metadata[0] * 30
 
 
-def get_obs_window(cfg, obstacles, jd, njs, anchor_t):
+def get_obs_window(obstacles, jd, njs, anchor_t):
     window = []
     spawn_t = anchor_t + jd / (2 * njs)
 
@@ -77,7 +75,9 @@ def get_obs_window(cfg, obstacles, jd, njs, anchor_t):
             or (anchor_t <= end_t <= spawn_t)
             or (start_t <= anchor_t and end_t >= spawn_t)
         ):
-            window.append(obstacle)
+            time_to_hit = start_t - anchor_t if not start_t < anchor_t else 0
+            obstacle[0] = time_to_hit
+            window.append(obstacle[:-1])
 
     return np.array(window)
 
@@ -257,13 +257,6 @@ def get_hdf5_filenames(dataset_dir, indices=None):
     return episodes
 
 
-def is_contiguous_poses(poses):
-    """Checks whether each action timestamp are within x of each other"""
-    return np.all(np.diff(poses[:, 0]) > 0) and np.all(
-        np.diff(poses[:, 0]) < (2 / cfg.model.sample_rate)
-    )
-
-
 def get_random_sample(actions, poses, obstacles, jd, njs):
     window_len = cfg.model.chunk_size
     frame_count = actions.shape[0]
@@ -275,11 +268,7 @@ def get_random_sample(actions, poses, obstacles, jd, njs):
     obstacle_window = None
     valid_window = False
     n_retries = 0
-    while (
-        not is_contiguous_poses(pose_window)
-        or np.all(pose_window == 0)
-        or not valid_window
-    ) and n_retries < 100:
+    while (np.all(pose_window == 0) or not valid_window) and n_retries < 100:
         # Pick random frame within replay
         frame_id = random.randint(0, frame_count - window_len)
 
@@ -290,7 +279,7 @@ def get_random_sample(actions, poses, obstacles, jd, njs):
 
         try:
             anchor_t = poses[frame_id, 0]
-            obstacle_window = get_obs_window(cfg, obstacles, jd, njs, anchor_t)
+            obstacle_window = get_obs_window(obstacles, jd, njs, anchor_t)
             valid_window = True
         except ValueError:
             valid_window = False
@@ -300,3 +289,85 @@ def get_random_sample(actions, poses, obstacles, jd, njs):
         raise RuntimeError("Exceeded get item retries")
 
     return obstacle_window, action_window, poses[frame_id, :]
+
+
+def get_actions_from_poses(poses):
+    """Converts poses to actions array, discarding time and offsetting the array"""
+    return np.concatenate((poses[1:, 1:], poses[-1:, 1:]), axis=0)
+
+
+def save_replay(poses, obstacles, metadata, replay_name):
+    """
+    Convert replays to episodic hdf5 files
+    """
+    # Create output directory if it doesn't exist
+    os.makedirs(cfg.data.hdf5_dir, exist_ok=True)
+
+    # Create HDF5 file for this replay
+    output_file = os.path.join(cfg.data.hdf5_dir, f"{replay_name}.hdf5")
+
+    tmp = output_file + ".tmp"
+    if not (len(poses) > 0 and len(obstacles) > 0):
+        raise ValueError("zero length replay state")
+
+    with h5py.File(tmp, "w") as f:
+        f.create_dataset(
+            "/obstacles",
+            data=obstacles.astype(np.float32),
+        )
+
+        f.create_dataset(
+            "/metadata",
+            data=metadata.astype(np.float32),
+        )
+
+        f.create_dataset(
+            "/poses",
+            data=poses.astype(np.float32),
+        )
+    os.replace(tmp, output_file)
+
+
+def is_obstacle_valid(obstacle):
+    # startTime is +ve, float
+    valid_t = np.all(obstacle[0] >= 0)
+
+    # Obstacles are either red, blue, bomb, chain, wall
+    # (14:17 is 0) or (1:4 is 0) or (3&16 is 0) or (1:27=0&27: has none 0)
+    is_blue = (obstacle[1:4] == 0).all() and (obstacle[27:] == 0).all()
+    is_red = (obstacle[14:17] == 0).all() and (obstacle[27:] == 0).all()
+    is_bomb_or_chain = (
+        obstacle[3] == 0 and obstacle[16] == 0 and (obstacle[27:] == 0).all()
+    )
+    is_wall = (obstacle[1:27] == 0).all() and (obstacle[27:] != 0).any()
+
+    valid_obs_type = is_red or is_blue or is_bomb_or_chain or is_wall
+
+    # All non spatial values fit in range[0,1]
+    valid_feat_ranges = (
+        np.all(obstacle[4:14] >= 0)
+        and np.all(obstacle[4:14] <= 1)
+        and np.all(obstacle[17:27] >= 0)
+        and np.all(obstacle[17:27] <= 1)
+    ).all()
+
+    finite_value = np.all(np.isfinite(obstacle))
+
+    return valid_t and valid_feat_ranges and valid_obs_type and finite_value
+
+
+def is_pose_valid(pose):
+    curr_t = pose[0]
+    valid_t = curr_t >= 0
+
+    # Assert quarternion normalisation
+    normalised_rotations = (
+        np.isclose(np.linalg.norm(pose[4:8]), 1)
+        and np.isclose(np.linalg.norm(pose[11:15]), 1)
+        and np.isclose(np.linalg.norm(pose[18:22]), 1)
+    )  # WARN: hardcoded rotation idxs
+
+    finite_values = np.all(np.isfinite(pose))
+    valid_magnitudes = np.all(pose[1:] <= 3) and np.all(pose[1:] >= -3)
+
+    return valid_t and normalised_rotations and finite_values and valid_magnitudes
