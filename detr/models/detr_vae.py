@@ -50,7 +50,6 @@ class DETRVAE(nn.Module):
         obstacle_dim,
         metadata_dim,
         num_queries,
-        max_obs,
     ):
         """Initializes the model.
         Parameters:
@@ -153,10 +152,8 @@ class DETRVAE(nn.Module):
 
         decoder_input = torch.cat(
             [
-                obstacles_embed if is_training else obstacles_embed.unsqueeze(0),
-                torch.unsqueeze(metadata_embed, 1)
-                if is_training
-                else metadata_embed.unsqueeze(0).unsqueeze(0),
+                obstacles_embed,
+                torch.unsqueeze(metadata_embed, 1),
                 qpos_embed,
                 torch.unsqueeze(latent_input, 1),
             ],
@@ -165,19 +162,15 @@ class DETRVAE(nn.Module):
         device = "cpu"
         if torch.cuda.is_available():
             device = "cuda"
-
-        src_padding_mask = torch.cat(
+        decoder_padding_mask = torch.cat(
             [
-                obs_padding_mask.unsqueeze(0)
-                if len(obs_padding_mask.shape) != 2
-                else obs_padding_mask,
+                obs_padding_mask,
                 torch.zeros((batch_size, 3), device=device, dtype=bool),
             ],
             axis=1,
         )
-
         hidden_state = self.decoder(
-            decoder_input, self.query_embed.weight, obs_padding_mask=src_padding_mask
+            decoder_input, self.query_embed.weight, decoder_padding_mask
         )[
             0
         ]  # src,mask,query_embed,pos_embed,latent_input,proprio_input,additional_pos_embed
@@ -216,7 +209,6 @@ def build(cfg):
         obstacle_dim=cfg.data.obstacle_length,
         metadata_dim=cfg.data.metadata_length,
         num_queries=cfg.model.chunk_size,
-        max_obs=cfg.data.max_obstacles,
     )
 
     dummy_dataloader, _, _ = load_data(
