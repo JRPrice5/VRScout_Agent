@@ -111,10 +111,11 @@ def get_norm_stats(dataset_dir, episodes):
 
     Backward compatible: if episode_ids is None, falls back to range(num_episodes).
     """
+    if len(episodes) == 0:
+        raise RuntimeError("Episodes of length 0 have no norm stats")
+
     scaler = StandardScaler()
-    for i, episode in tqdm(
-        enumerate(episodes), desc="getting norm stats", total=len(episodes)
-    ):
+    for episode in tqdm(episodes, desc="getting norm stats", total=len(episodes)):
         path = os.path.join(dataset_dir, episode)
         scaler.partial_fit(read_poses(path))
 
@@ -253,7 +254,7 @@ def get_hdf5_filenames(dataset_dir, indices=None):
         if file.endswith(".hdf5") and fits_replay_schema(dataset_dir, file)
     ]
     for i, file in enumerate(files):
-        if indices is not None and i in indices:
+        if indices is None or (indices is not None and i in indices):
             episodes.append(file)
 
     return episodes
