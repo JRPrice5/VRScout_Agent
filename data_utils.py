@@ -58,25 +58,20 @@ def get_jd_and_njs(metadata):
     return metadata[1] * 30, metadata[0] * 30
 
 
-def get_obs_window(obstacles, jd, njs, anchor_t):
+def get_obs_window(obstacles, jd, njs, anchor):
     window = []
-    spawn_t = anchor_t + jd / (2 * njs)
+    spawn = anchor + jd / (2 * njs)
 
-    for i in range(0, len(obstacles), 1):
-        obstacle = obstacles[i]
-        start_t = obstacle[cfg.data.obs_t_idx]
-        end_t = obstacle[27]
-
-        if start_t > spawn_t:
-            continue
+    for obstacle in obstacles:
+        start = obstacle[0]
+        end = obstacle[27]
 
         if (
-            (anchor_t <= start_t <= spawn_t)
-            or (anchor_t <= end_t <= spawn_t)
-            or (start_t <= anchor_t and end_t >= spawn_t)
+            (anchor <= start <= spawn)
+            or (anchor <= end <= spawn)
+            or (start <= anchor and end >= spawn)
         ):
-            time_to_hit = start_t - anchor_t if not start_t < anchor_t else 0
-            obstacle[0] = time_to_hit
+            obstacle[0] = 0 if start <= anchor else start - anchor
             window.append(obstacle[:-1])
 
     return np.array(window)
