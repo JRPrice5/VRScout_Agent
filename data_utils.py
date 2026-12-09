@@ -65,7 +65,14 @@ def get_obs_window(obstacles, jd, njs, anchor):
     for obstacle in obstacles:
         start = obstacle[0]
         end = obstacle[27]
+        # print(start, end)
+        # print(start, end, anchor, spawn)
 
+        # Early stopping on assumption obstacles are ordered by start time
+        if start > spawn or start < anchor and end < anchor:
+            break
+
+        # Never true
         if (
             (anchor <= start <= spawn)
             or (anchor <= end <= spawn)
@@ -74,7 +81,7 @@ def get_obs_window(obstacles, jd, njs, anchor):
             obstacle[0] = 0 if start <= anchor else start - anchor
             window.append(obstacle[:-1])
 
-    return np.array(window)
+    return np.array(window)  # Shape 0,
 
 
 def read_poses(replay_path):
