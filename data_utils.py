@@ -79,8 +79,9 @@ def get_obs_window(obstacles, jd, njs, anchor, start_idx=0):
             or (anchor <= end <= spawn)
             or (start <= anchor and end >= spawn)
         ):
-            obstacle[0] = 0 if start <= anchor else start - anchor
-            window.append(obstacle[:-1])
+            tmp_obstacle = obstacle.copy()
+            tmp_obstacle[0] = 0 if start <= anchor else start - anchor
+            window.append(tmp_obstacle[:-1])
 
     return np.array(window), i
 
