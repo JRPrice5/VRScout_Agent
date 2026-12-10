@@ -1154,7 +1154,7 @@ class UnityVRInterface:
             jd = metadata[1] * 30
             anchor_time = self.get_anchor_time()
 
-            window = get_obs_window(cfg, obstacles, jd, njs, anchor_time)
+            window, _ = get_obs_window(cfg, obstacles, jd, njs, anchor_time)
             window = (torch.from_numpy(window).cuda().to(torch.float),)
 
             # Get action from policy

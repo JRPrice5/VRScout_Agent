@@ -58,18 +58,19 @@ def get_jd_and_njs(metadata):
     return metadata[1] * 30, metadata[0] * 30
 
 
-def get_obs_window(obstacles, jd, njs, anchor):
+def get_obs_window(obstacles, jd, njs, anchor, start_idx=0):
     window = []
     spawn = anchor + jd / (2 * njs)
 
-    for obstacle in obstacles:
+    for i in range(start_idx, len(obstacles)):
+        obstacle = obstacles[i]
         start = obstacle[0]
         end = obstacle[27]
         # print(start, end)
         # print(start, end, anchor, spawn)
 
         # Early stopping on assumption obstacles are ordered by start time
-        if start > spawn or start < anchor and end < anchor:
+        if start > spawn:
             break
 
         # Never true
@@ -81,7 +82,7 @@ def get_obs_window(obstacles, jd, njs, anchor):
             obstacle[0] = 0 if start <= anchor else start - anchor
             window.append(obstacle[:-1])
 
-    return np.array(window)  # Shape 0,
+    return np.array(window), i
 
 
 def read_poses(replay_path):
@@ -282,7 +283,7 @@ def get_random_sample(actions, poses, obstacles, jd, njs):
 
         try:
             anchor_t = poses[frame_id, 0]
-            obstacle_window = get_obs_window(obstacles, jd, njs, anchor_t)
+            obstacle_window, _ = get_obs_window(obstacles, jd, njs, anchor_t)
             valid_window = True
         except ValueError:
             valid_window = False
@@ -303,9 +304,6 @@ def save_replay(poses, obstacles, metadata, replay_name):
     """
     Convert replays to episodic hdf5 files
     """
-    # Create output directory if it doesn't exist
-    os.makedirs(cfg.data.hdf5_dir, exist_ok=True)
-
     # Create HDF5 file for this replay
     output_file = os.path.join(cfg.data.hdf5_dir, f"{replay_name}.hdf5")
 
@@ -370,7 +368,7 @@ def is_pose_valid(pose):
         and np.isclose(np.linalg.norm(pose[18:22]), 1)
     )  # WARN: hardcoded rotation idxs
 
-    finite_values = np.all(np.isfinite(pose))
+    not_nan = np.all(np.isfinite(pose))
     valid_magnitudes = np.all(pose[1:] <= 3) and np.all(pose[1:] >= -3)
 
-    return valid_t and normalised_rotations and finite_values and valid_magnitudes
+    return valid_t and normalised_rotations and not_nan and valid_magnitudes
