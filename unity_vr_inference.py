@@ -24,7 +24,7 @@ import time
 from collections import deque
 
 from pythonnet import load
-from act_bs.data_pipeline.utils import combine_elements_and_walls
+from act_bs.data_pipeline.prepare_embeddings import combine_elements_and_walls
 
 load(
     "coreclr",
