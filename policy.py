@@ -31,6 +31,7 @@ class ACTPolicy(nn.Module):
         obstacle_data,
         qpos,
         actions=None,
+        obs_padding_mask=None,
     ):
         # Convert inputs to float32 to match model weights
         qpos = qpos.float()
@@ -38,7 +39,11 @@ class ACTPolicy(nn.Module):
             actions = actions[:, : self.model.num_queries].float()
 
             a_hat, (mu, logvar, prior_mu, prior_logvar) = self.model(
-                metadata, obstacle_data, qpos, actions
+                metadata,
+                obstacle_data,
+                qpos,
+                actions,
+                obs_padding_mask=obs_padding_mask,
             )
             total_kld, dim_wise_kld, mean_kld = kl_divergence(
                 mu, logvar, prior_mu, prior_logvar
@@ -53,7 +58,11 @@ class ACTPolicy(nn.Module):
             return loss_dict
         else:  # inference time
             a_hat, stats = self.model(
-                metadata, obstacle_data, qpos, obstacle_mask=obstacle_mask
+                metadata,
+                obstacle_data,
+                qpos,
+                actions,
+                obs_padding_mask=obs_padding_mask,
             )  # no action, sample from prior
 
             return a_hat

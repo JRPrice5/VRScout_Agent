@@ -7,8 +7,6 @@ import numpy as np
 import torch
 from torch import nn
 from torch.autograd import Variable
-from act_bs.agent.data_utils import load_data
-
 from .transformer import (
     TransformerEncoder,
     TransformerEncoderLayer,
@@ -133,7 +131,6 @@ class DETRVAE(nn.Module):
             pos_embed = self.pos_table.clone().detach()
             pos_embed = pos_embed.permute(1, 0, 2)  # (seq+1, 1, hidden_dim)
             # query model
-            # query model
             encoder_output = self.encoder(encoder_input, pos=pos_embed)
             encoder_output = encoder_output[0]  # take cls output only
             latent_info = self.latent_proj(encoder_output)
@@ -149,7 +146,6 @@ class DETRVAE(nn.Module):
 
         metadata_embed = self.metadata_proj(metadata)
         obstacles_embed = self.obstacle_proj(obstacles)
-
         decoder_input = torch.cat(
             [
                 obstacles_embed,
@@ -210,28 +206,6 @@ def build(cfg):
         metadata_dim=cfg.data.metadata_length,
         num_queries=cfg.model.chunk_size,
     )
-
-    dummy_dataloader, _, _ = load_data(
-        cfg.data.hdf5_dir,
-        num_episodes=1,
-        batch_size_train=2,
-        batch_size_val=2,
-        num_queries=cfg.model.chunk_size,
-        dummy_load=True,
-    )
-
-    dummy = next(iter(dummy_dataloader))
-    metadata, obstacle_data, qpos, action = dummy
-    if torch.cuda.is_available():
-        model.cuda()
-        (
-            metadata.cuda(),
-            obstacle_data.cuda(),
-            qpos.cuda(),
-            action.cuda(),
-        )
-    else:
-        model(metadata, obstacle_data, qpos, action)
 
     n_parameters = sum(p.numel() for p in model.parameters() if p.requires_grad)
     print("number of parameters: %.2fM" % (n_parameters / 1e6,))

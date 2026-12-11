@@ -294,14 +294,11 @@ class UnityVRInterface:
         self.target_window_history_size = target_window_history_size
 
         # Load dataset statistics
-        stats_path = os.path.join(self.ckpt_dir, "dataset_stats.pkl")
-        with open(stats_path, "rb") as f:
+        with open(cfg.data.stats_path, "rb") as f:
             self.stats = pickle.load(f)
 
         # Load persistent normalization statistics
-        self.normalization_stats_path = os.path.join(
-            self.ckpt_dir, "normalization_stats.pkl"
-        )
+        self.normalization_stats_path = cfg.data.norm_path
         self.normalization_stats = self._load_normalization_stats()
         self.save_counter = 0  # Counter for periodic saving
         self.save_frequency = 1000  # Save every N timesteps

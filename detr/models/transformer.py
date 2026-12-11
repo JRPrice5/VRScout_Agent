@@ -78,11 +78,11 @@ class TransformerEncoder(nn.Module):
         self.num_layers = num_layers
         self.norm = norm
 
-    def forward(self, src, obs_padding_mask=None):
+    def forward(self, src, pos=None, obs_padding_mask=None):
         output = src
 
         for layer in self.layers:
-            output = layer(output, src_padding_mask=obs_padding_mask)
+            output = layer(output, pos=pos, src_padding_mask=obs_padding_mask)
 
         if self.norm is not None:
             output = self.norm(output)
@@ -148,9 +148,10 @@ class TransformerEncoderLayer(nn.Module):
         self.activation = _get_activation_fn(activation)
         self.normalize_before = normalize_before
 
-    def forward_post(self, src, src_padding_mask=None):
+    def forward_post(self, src, pos=None, src_padding_mask=None):
+        src = src if pos is None else src + pos
         q = k = src
-        src2 = self.self_attn(q, k, value=src, src_padding_mask=src_padding_mask)[0]
+        src2 = self.self_attn(q, k, value=src, key_padding_mask=src_padding_mask)[0]
         src = src + self.dropout1(src2)
         src = self.norm1(src)
         # Apply feedforward with gated activation support
@@ -162,10 +163,11 @@ class TransformerEncoderLayer(nn.Module):
         src = self.norm2(src)
         return src
 
-    def forward_pre(self, src, src_padding_mask=None):
+    def forward_pre(self, src, pos=None, src_padding_mask=None):
+        src = src if pos is None else src + pos
         src2 = self.norm1(src)
         q = k = src2
-        src2 = self.self_attn(q, k, value=src2, src_padding_mask=src_padding_mask)[0]
+        src2 = self.self_attn(q, k, value=src2, key_padding_mask=src_padding_mask)[0]
         src = src + self.dropout1(src2)
         src2 = self.norm2(src)
         # Apply feedforward with gated activation support
@@ -176,10 +178,10 @@ class TransformerEncoderLayer(nn.Module):
         src = src + self.dropout2(src2)
         return src
 
-    def forward(self, src, src_padding_mask=None):
+    def forward(self, src, pos=None, src_padding_mask=None):
         if self.normalize_before:
-            return self.forward_pre(src, src_padding_mask)
-        return self.forward_post(src, src_padding_mask)
+            return self.forward_pre(src, pos=pos, src_padding_mask=src_padding_mask)
+        return self.forward_post(src, pos=pos, src_padding_mask=src_padding_mask)
 
 
 class TransformerDecoderLayer(nn.Module):

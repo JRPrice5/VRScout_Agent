@@ -1,4 +1,6 @@
 import os
+import math
+import pickle
 from tqdm import tqdm
 import random
 import h5py
@@ -14,36 +16,41 @@ cfg = OmegaConf.structured(RootConfig)
 
 
 class EpisodicDataset(torch.utils.data.Dataset):
-    def __init__(self, dataset_dir, norm_stats, num_queries, episodes):
+    def __init__(self, dataset_dir, norm_stats, sample_indices, replay_names):
         super(EpisodicDataset).__init__()
         self.cfg = OmegaConf.structured(RootConfig)
         self.dataset_dir = dataset_dir
-        self.episodes = episodes
+        self.replay_names = replay_names
+        self.sample_indices = sample_indices
         self.norm_stats = norm_stats
-        self.num_queries = int(num_queries)
 
     def __len__(self):
-        return len(self.episodes)
+        return len(self.sample_indices)
 
     def __getitem__(self, index):
-        dataset_path = os.path.join(self.dataset_dir, self.episodes[index])
-        metadata, obstacles, poses, actions = read_replay(dataset_path)
-        jd, njs = get_jd_and_njs(metadata)
-
-        obstacle_window, action_window, pose = get_random_sample(
-            actions, poses, obstacles, jd, njs
+        replay_idx, frame_idx = (
+            self.sample_indices[index, 0],
+            self.sample_indices[index, 1],
         )
+        metadata, obstacles, poses, actions = read_replay(
+            replay_path=os.path.join(self.dataset_dir, self.replay_names[replay_idx]),
+        )
+
+        jd, njs = get_jd_and_njs(metadata)
+        anchor = poses[frame_idx, 0]
+        obs_window, _ = get_obs_window(obstacles, jd, njs, anchor)
+        pose = poses[frame_idx]
+        action_window = get_action_window(actions, cfg.model.chunk_size, frame_idx)
 
         metadata = torch.from_numpy(metadata).float()
         pose_data = torch.from_numpy(pose).float()
         action_data = torch.from_numpy(action_window).float()
-        obstacle_data = torch.from_numpy(obstacle_window).float()
+        obstacle_data = torch.from_numpy(obs_window).float()
 
         # Convert numpy arrays to torch tensors and ensure float32 dtype
         action_mean = torch.tensor(self.norm_stats["action_mean"], dtype=torch.float32)
         action_std = torch.tensor(self.norm_stats["action_std"], dtype=torch.float32)
 
-        # Normalize all actions as in the original implementation
         action_data = (action_data - action_mean) / action_std
 
         # Normalize qpos as before with explicit dtype control
@@ -56,6 +63,14 @@ class EpisodicDataset(torch.utils.data.Dataset):
 
 def get_jd_and_njs(metadata):
     return metadata[1] * 30, metadata[0] * 30
+
+
+def get_action_window(actions, window_length, frame):
+    if frame + window_length >= len(actions):
+        raise RuntimeError(
+            "Tried to get an action window from the last few frames of a replay"
+        )
+    return actions[frame : frame + window_length]
 
 
 def get_obs_window(obstacles, jd, njs, anchor, start_idx=0):
@@ -83,14 +98,10 @@ def get_obs_window(obstacles, jd, njs, anchor, start_idx=0):
             tmp_obstacle[0] = 0 if start <= anchor else start - anchor
             window.append(tmp_obstacle[:-1])
 
+    if not window:
+        empty_obs = np.zeros(cfg.data.obstacle_length)
+        window.append(empty_obs)
     return np.array(window), i
-
-
-def read_poses(replay_path):
-    with h5py.File(replay_path, "r") as root:
-        poses = root["/poses"][:]
-
-    return poses
 
 
 def read_replay(replay_path):
@@ -100,34 +111,39 @@ def read_replay(replay_path):
         poses = root["/poses"][:]
         actions = get_actions_from_poses(poses)
 
-    return (
-        metadata,
-        obstacles,
-        poses,
-        actions,
-    )
+        return (
+            metadata,
+            obstacles,
+            poses,
+            actions,
+        )
 
 
-def get_norm_stats(dataset_dir, episodes):
-    """Compute normalization stats over specified episodes.
+def get_norm_stats(dataset_dir, replay_names, indices):
+    """Compute normalization stats over specified episodes."""
+    if len(indices) == 0:
+        raise RuntimeError("Training data of length 0 have no norm stats")
 
-    Backward compatible: if episode_ids is None, falls back to range(num_episodes).
-    """
-    if len(episodes) == 0:
-        raise RuntimeError("Episodes of length 0 have no norm stats")
+    pose_scaler = StandardScaler()
+    action_scaler = StandardScaler()
+    for replay_idx, frame_idx in tqdm(
+        indices, desc="getting norm stats", total=len(indices)
+    ):
+        replay_name = replay_names[replay_idx]
+        path = os.path.join(dataset_dir, replay_name)
+        _, _, poses, actions = read_replay(path)
+        pose_scaler.partial_fit(np.expand_dims(poses[frame_idx], axis=0))
+        action_scaler.partial_fit(
+            get_action_window(actions, cfg.model.chunk_size, frame_idx)
+        )
 
-    scaler = StandardScaler()
-    for episode in tqdm(episodes, desc="getting norm stats", total=len(episodes)):
-        path = os.path.join(dataset_dir, episode)
-        scaler.partial_fit(read_poses(path))
+    pose_mean = pose_scaler.mean_
+    n = pose_scaler.n_samples_seen_
+    pose_std = np.maximum(np.sqrt(pose_scaler.var_ * n / (n - 1)), 1e-2)
 
-    # normalize action data
-    pose_mean = scaler.mean_
-    n = scaler.n_samples_seen_
-    pose_std = np.maximum(np.sqrt(scaler.var_ * n / (n - 1)), 1e-2)
-
-    action_mean = pose_mean[1:]
-    action_std = pose_std[1:]
+    action_mean = action_scaler.mean_
+    n = action_scaler.n_samples_seen_
+    action_std = np.maximum(np.sqrt(action_scaler.var_ * n / (n - 1)), 1e-2)
 
     stats = {
         "action_mean": action_mean.squeeze(),
@@ -149,47 +165,60 @@ def fits_replay_schema(dataset_dir, filename):
         return "poses" in k and "obstacles" in k and "metadata" in k
 
 
-def load_data(
-    dataset_dir,
-    num_episodes,
-    batch_size_train,
-    batch_size_val,
-    num_queries,
-    dummy_load=False,
-):
+def get_sample_idxs(replay_names, sample_ratio):
+    sample_locations = []
+    sample_idx = 0
+    for replay_idx, replay in tqdm(
+        enumerate(replay_names), desc="getting sample idxs", total=len(replay_names)
+    ):
+        dataset_path = os.path.join(cfg.data.hdf5_dir, replay)
+        _, _, _, actions = read_replay(dataset_path)
+
+        for i in tqdm(
+            range(math.floor(sample_ratio * len(actions))),
+            desc="getting random samples",
+            total=math.floor(sample_ratio * len(actions)),
+        ):
+            sample_locations.append((replay_idx, get_random_frame_idx(actions)))
+            sample_idx += 1
+
+    return np.array(sample_locations)
+
+
+def load_data(dataset_dir, num_replays, all_replay_names):
     """Create train/val DataLoaders.
 
     - Default: EpisodicDataset for both splits (backward compatible).
     - Normalization stats are computed on train episodes only and reused for val.
     - tail_clip: if provided, excludes the last N timesteps of each episode in both datasets.
     """
-    if dummy_load:
-        episodes = get_hdf5_filenames(dataset_dir, [1])
-        norm_stats = {"action_mean": 0, "action_std": 1, "qpos_mean": 0, "qpos_std": 1}
-        dummy_dataset = EpisodicDataset(dataset_dir, norm_stats, num_queries, episodes)
-        dummy_dataloader = DataLoader(dummy_dataset, collate_fn=collate_fn)
-        return dummy_dataloader, None, None
+    batch_size_train = cfg.training.batch_size
+    batch_size_val = cfg.validation.batch_size
+    replay_names = np.random.choice(all_replay_names, size=num_replays)
+    sample_idxs = get_sample_idxs(replay_names, cfg.training.sample_ratio)
 
     print(f"\nData from: {dataset_dir}\n")
     # obtain train/val split at episode level
-    train_ratio = 0.8
-    shuffled_indices = np.random.permutation(num_episodes)
-    train_indices = shuffled_indices[: int(train_ratio * num_episodes)]
-    val_indices = shuffled_indices[int(train_ratio * num_episodes) :]
-    train_episodes = get_hdf5_filenames(dataset_dir, train_indices)
-    val_episodes = get_hdf5_filenames(dataset_dir, val_indices)
+    shuffled_idxs = np.random.permutation(len(sample_idxs))
+    train_indices = sample_idxs[
+        shuffled_idxs[: int(cfg.training.train_ratio * num_replays)]
+    ]
+    val_indices = sample_idxs[
+        shuffled_idxs[int(cfg.training.train_ratio * num_replays) :]
+    ]
 
     # obtain normalization stats from TRAIN EPISODES ONLY
     norm_stats = get_norm_stats(
         dataset_dir,
-        episodes=train_episodes,
+        replay_names,
+        train_indices,
     )
 
-    # construct datasets (fixed window length = num_queries)
+    # construct datasets
     train_dataset = EpisodicDataset(
-        dataset_dir, norm_stats, num_queries, train_episodes
+        dataset_dir, norm_stats, train_indices, replay_names
     )
-    val_dataset = EpisodicDataset(dataset_dir, norm_stats, num_queries, val_episodes)
+    val_dataset = EpisodicDataset(dataset_dir, norm_stats, val_indices, replay_names)
 
     # DataLoader configuration
     n_workers = int(os.environ.get("SLURM_CPUS_PER_TASK", cfg.data.cores))
@@ -262,38 +291,49 @@ def get_hdf5_filenames(dataset_dir, indices=None):
     return episodes
 
 
+def get_random_frame_idx(actions):
+    window_len = cfg.model.chunk_size
+    frame_count = actions.shape[0]
+
+    frame_id = 0
+
+    valid = False
+    while not valid:
+        # Pick random frame within replay
+        frame_id = random.randint(0, frame_count - window_len)
+
+        try:
+            get_action_window(actions, cfg.model.chunk_size, frame_id)
+            valid = True
+        except Exception:
+            valid = False
+
+    return frame_id
+
+
 def get_random_sample(actions, poses, obstacles, jd, njs):
     window_len = cfg.model.chunk_size
     frame_count = actions.shape[0]
 
     frame_id = 0
     action_window = np.zeros((window_len, cfg.data.action_length), dtype=np.float32)
-    pose_window = np.zeros((window_len, cfg.data.action_length + 1), dtype=np.float32)
 
-    obstacle_window = None
-    valid_window = False
-    n_retries = 0
-    while (np.all(pose_window == 0) or not valid_window) and n_retries < 100:
+    valid = False
+    while not valid:
         # Pick random frame within replay
         frame_id = random.randint(0, frame_count - window_len)
 
-        # Populate pose window
-        for i in range(window_len):
-            pose_window[i] = poses[frame_id + i]
-            action_window[i] = actions[frame_id + i]
-
         try:
-            anchor_t = poses[frame_id, 0]
-            obstacle_window, _ = get_obs_window(obstacles, jd, njs, anchor_t)
-            valid_window = True
-        except ValueError:
-            valid_window = False
-        n_retries += 1
+            action_window = get_action_window(actions, cfg.model.chunk_size, frame_id)
+            valid = True
+        except Exception:
+            valid = False
 
-    if n_retries == 100:
-        raise RuntimeError("Exceeded get item retries")
-
-    return obstacle_window, action_window, poses[frame_id, :]
+    return (
+        get_obs_window(obstacles, jd, njs, poses[frame_id, 0]),
+        action_window,
+        poses[frame_id, :],
+    )
 
 
 def get_actions_from_poses(poses):

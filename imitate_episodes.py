@@ -13,7 +13,7 @@ from act_bs.agent.data_utils import (  # helper functions
     detach_dict,
     load_data,  # data functions
     set_seed,
-    fits_replay_schema,
+    get_hdf5_filenames,
 )
 from omegaconf import OmegaConf
 from policy import ACTPolicy
@@ -21,36 +21,23 @@ from tqdm import tqdm
 
 
 def main(cfg):
-    set_seed(1)
-    # command line parameters
-    # is_eval = args["eval"]
-    ckpt_dir = cfg.training.checkpoint_dir
-    batch_size_train = cfg.training.batch_size
-    batch_size_val = cfg.validation.batch_size
-
-    # task_config = TASK_CONFIGS[task_name]
+    set_seed(cfg.training.seed)
     dataset_dir = cfg.data.hdf5_dir
-    num_episodes = (
-        cfg.training.num_episodes
-        if cfg.training.num_episodes != -1
-        else len(
-            [
-                file
-                for file in os.listdir(dataset_dir)
-                if file.endswith(".hdf5") and fits_replay_schema(dataset_dir, file)
-            ]
-        )
+    replay_names = get_hdf5_filenames(dataset_dir)
+    num_replays = (
+        cfg.training.num_replays
+        if cfg.training.num_replays != -1
+        else len(replay_names)
     )
 
     train_dataloader, val_dataloader, stats = load_data(
         dataset_dir,
-        num_episodes,
-        batch_size_train,
-        batch_size_val,
-        cfg.model.chunk_size,
+        num_replays,
+        replay_names,
     )
 
     # save dataset stats
+    ckpt_dir = cfg.training.checkpoint_dir
     if not os.path.isdir(ckpt_dir):
         os.makedirs(ckpt_dir)
     stats_path = os.path.join(ckpt_dir, "dataset_stats.pkl")
@@ -82,27 +69,12 @@ def make_optimizer(policy_class, policy):
     return optimizer
 
 
-def forward_pass(data, policy):
-    state_data, qpos_data, action_data, is_pad = data
-    if torch.cuda.is_available():
-        state_data, qpos_data, action_data, is_pad = (
-            state_data.cuda(),
-            qpos_data.cuda(),
-            action_data.cuda(),
-            is_pad.cuda(),
-        )
-    return policy(qpos_data, state_data, action_data, is_pad)
-
-
 def train_bc(train_dataloader, val_dataloader, cfg):
     num_epochs = cfg.training.epochs
     ckpt_dir = cfg.training.checkpoint_dir
     seed = cfg.training.seed
     policy_class = cfg.model.policy_class
     resume_path = cfg.training.resume_path
-    if not resume_path:
-        resume_path = None
-
     set_seed(seed)
 
     policy = make_policy(policy_class, cfg)
@@ -120,12 +92,11 @@ def train_bc(train_dataloader, val_dataloader, cfg):
     start_epoch = 0
     # If a directory is provided, try common filenames
     if resume_path is not None and os.path.isdir(resume_path):
-        dir_path = resume_path
         candidate_files = [
-            os.path.join(dir_path, "training_state.ckpt"),
-            os.path.join(dir_path, "training_state.pt"),
-            os.path.join(dir_path, "policy_last.ckpt"),
-            os.path.join(dir_path, "policy_best.ckpt"),
+            os.path.join(resume_path, "training_state.ckpt"),
+            os.path.join(resume_path, "training_state.pt"),
+            os.path.join(resume_path, "policy_last.ckpt"),
+            os.path.join(resume_path, "policy_best.ckpt"),
         ]
         resume_path = next((p for p in candidate_files if os.path.isfile(p)), None)
 
@@ -180,7 +151,9 @@ def train_bc(train_dataloader, val_dataloader, cfg):
         except Exception as e:
             print(f"Warning: failed to resume from {resume_path}: {e}")
 
-    run = wandb.init(project="ACT Beat Saber Agent")
+    run = wandb.init(
+        project="ACT Beat Saber Agent", config=OmegaConf.to_container(cfg, resolve=True)
+    )
     for epoch in tqdm(range(start_epoch, num_epochs)):
         print(f"\nEpoch {epoch}")
         # validation
@@ -188,34 +161,33 @@ def train_bc(train_dataloader, val_dataloader, cfg):
             policy.eval()
             epoch_dicts = []
             for batch_idx, data in enumerate(val_dataloader):
-                metadata, obstacle_data, qpos, action = data
+                metadata, obstacle_data, qpos, action, obs_mask = data
                 if torch.cuda.is_available():
-                    metadata, obstacle_data, qpos, action = (
+                    metadata, obstacle_data, qpos, action, obs_mask = (
                         metadata.cuda(),
                         obstacle_data.cuda(),
                         qpos.cuda(),
                         action.cuda(),
+                        obs_mask.cuda(),
                     )
 
-                loss_dict = policy(metadata, obstacle_data, qpos, action)
+                loss_dict = policy(
+                    metadata,
+                    obstacle_data,
+                    qpos,
+                    actions=action,
+                    obs_padding_mask=obs_mask,
+                )
                 run.log(
                     {
-                        "val/continuous (steps)": loss_dict["continuous_l1"],
-                        "val/kl (steps)": loss_dict["kl"],
-                        "val/overall (steps)": loss_dict["loss"],
+                        "val/continuous": loss_dict["continuous_l1"],
+                        "val/kl": loss_dict["kl"],
+                        "val/overall": loss_dict["loss"],
                         "epoch": epoch,
                     }
                 )
                 epoch_dicts.append(loss_dict)
             epoch_summary = compute_dict_mean(epoch_dicts)
-            run.log(
-                {
-                    "val/continuous (epochs)": epoch_summary["continuous_l1"],
-                    "val/kl (epochs)": epoch_summary["kl"],
-                    "val/overall (epochs)": epoch_summary["loss"],
-                    "epoch": epoch,
-                },
-            )
             validation_history.append(epoch_summary)
 
             epoch_val_loss = epoch_summary["loss"]
@@ -233,13 +205,14 @@ def train_bc(train_dataloader, val_dataloader, cfg):
         optimizer.zero_grad()
         current_epoch_train = []
         for batch_idx, data in enumerate(train_dataloader):
-            metadata, obstacle_data, qpos, action = data
+            metadata, obstacle_data, qpos, action, obs_mask = data
             if torch.cuda.is_available():
-                metadata, obstacle_data, qpos, action = (
+                metadata, obstacle_data, qpos, action, obs_mask = (
                     metadata.cuda(),
                     obstacle_data.cuda(),
                     qpos.cuda(),
                     action.cuda(),
+                    obs_mask.cuda(),
                 )
             if batch_idx == 0:
                 print(
@@ -247,13 +220,15 @@ def train_bc(train_dataloader, val_dataloader, cfg):
                 )
 
             optimizer.zero_grad()
-            loss_dict = policy(metadata, obstacle_data, qpos, action)
+            loss_dict = policy(
+                metadata, obstacle_data, qpos, actions=action, obs_padding_mask=obs_mask
+            )
             loss = loss_dict["loss"]
             run.log(
                 {
-                    "train/continuous (steps)": loss_dict["continuous_l1"],
-                    "train/kl (steps)": loss_dict["kl"],
-                    "train/overall (steps)": loss,
+                    "train/continuous": loss_dict["continuous_l1"],
+                    "train/kl": loss_dict["kl"],
+                    "train/overall": loss,
                     "epoch": epoch,
                 }
             )
@@ -264,14 +239,6 @@ def train_bc(train_dataloader, val_dataloader, cfg):
             train_history.append(det)
             current_epoch_train.append(det)
         epoch_summary = compute_dict_mean(current_epoch_train)
-        run.log(
-            {
-                "train/continuous (epochs)": epoch_summary["continuous_l1"],
-                "train/kl (epochs)": epoch_summary["kl"],
-                "train/overall (epochs)": epoch_summary["loss"],
-                "epoch": epoch,
-            },
-        )
         epoch_train_loss = epoch_summary["loss"]
         print(f"Train loss: {epoch_train_loss:.5f}")
         summary_string = ""
