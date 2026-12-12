@@ -1671,7 +1671,7 @@ def get_obstacles(message):
             raise RuntimeError("replay folder not found")
         difficulty = re.sub(r"\+", "Plus", difficulty)
         obstacles = Program.ExtractObstacles(
-            folder_path, hash, characteristic, difficulty, get_timescale(message)
+            folder_path, hash, characteristic, difficulty, float(get_timescale(message))
         )
         return combine_elements_and_walls(
             elements=np.asarray(obstacles.Item1), walls=np.asarray(obstacles.Item2)
