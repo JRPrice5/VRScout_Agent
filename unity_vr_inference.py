@@ -1094,12 +1094,13 @@ class UnityVRInterface:
                                 or self.timescale is None
                                 or self.song_start is None
                             ):
-                                print(
-                                    f"Tried to send invalid state to policy: {self.obstacles, self.metadata, self.timescale, self.song_start}"
-                                )
+                                pass
+                                # print(
+                                #     f"Tried to send invalid state to policy: {self.obstacles, self.metadata, self.timescale, self.song_start}"
+                                # )
                             else:
                                 action = self._process_state_and_get_action(
-                                    self.obstacles, self.metadata, state_data["qpos"]
+                                    state_data["qpos"]
                                 )
 
                                 # Send action back to Unity
@@ -1134,7 +1135,7 @@ class UnityVRInterface:
                 self.client_socket.close()
                 self.client_socket = None
 
-    def _process_state_and_get_action(self, obstacles, metadata, qpos):
+    def _process_state_and_get_action(self, qpos):
         """
         Process state data from Unity and get action from policy
 
@@ -1147,11 +1148,12 @@ class UnityVRInterface:
             # Extract and preprocess qpos using shared utility
             qpos_numpy = np.array(qpos, dtype=np.float32)
             qpos = preprocess_qpos(qpos_numpy, self.stats).cuda().unsqueeze(0)
-            njs = metadata[0] * 30
-            jd = metadata[1] * 30
-            anchor_time = self.get_anchor_time()
+            njs = self.metadata[0] * 30
+            jd = self.metadata[1] * 30
 
-            window, _ = get_obs_window(cfg, obstacles, jd, njs, anchor_time)
+            window, _ = get_obs_window(
+                cfg, self.obstacles, jd, njs, self.get_anchor_time()
+            )
             window = (torch.from_numpy(window).cuda().to(torch.float),)
 
             # Get action from policy
@@ -1160,7 +1162,7 @@ class UnityVRInterface:
                 time_index = self.timestep % self.query_frequency
                 if time_index == 0:
                     all_actions = self.policy(
-                        torch.from_numpy(metadata).cuda().to(torch.float),
+                        torch.from_numpy(self.metadata).cuda().to(torch.float),
                         window,
                         qpos.to(torch.float),
                     )
@@ -1171,7 +1173,7 @@ class UnityVRInterface:
                     if self.last_actions is None:
                         # First timestep or in case there's no previous action
                         all_actions = self.policy(
-                            torch.from_numpy(metadata).cuda(),
+                            torch.from_numpy(self.metadata).cuda(),
                             window,
                             qpos,
                         )
@@ -1616,12 +1618,10 @@ class UnityVRInterface:
         return image_data
 
     def get_anchor_time(self):
-        """Retrieves time of player relative to song start, doesn't account for pausing"""
+        """Retrieves game time of player relative to song start, doesn't account for pausing"""
         return (time.perf_counter() - self.song_start) * self.timescale
 
     def _sirastatus_event_handler(self):
-        # songStart carries the full beatmap + base64 cover art, which can exceed
-        # the websockets default 1 MiB limit (close code 1009).
         with connect(
             "ws://127.0.0.1:6557/socket",
             max_size=SIRASTATUS_MAX_MESSAGE_BYTES,
@@ -1632,8 +1632,11 @@ class UnityVRInterface:
                     print("song start")
                     self.song_start = time.perf_counter()
                     self.obstacles = get_obstacles(message)
+                    print(f"Retrieved obstacles as {self.obstacles}")
                     self.metadata = get_metadata(message)
+                    print(f"Retrieved metadata as {self.metadata}")
                     self.timescale = get_timescale(message)
+                    print(f"Retrieved obstacles as {self.timescale}")
                 elif message["event"] == "hello":
                     print("hello")
                 elif message["event"] == "pause":
@@ -1663,6 +1666,7 @@ def get_obstacles(message):
         for folder in os.listdir(beatmap_dir):
             if folder.endswith(folder_ending):
                 folder_path = os.path.join(beatmap_dir, folder)
+                break
         if not folder_path:
             raise RuntimeError("replay folder not found")
         difficulty = re.sub(r"\+", "Plus", difficulty)
