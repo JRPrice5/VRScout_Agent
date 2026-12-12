@@ -69,7 +69,7 @@ class DETRVAE(nn.Module):
         self.action_head = nn.Linear(self.hidden_dim, action_dim)
         self.query_embed = nn.Embedding(num_queries, self.hidden_dim)
 
-        self.qpos_proj = nn.Linear(action_dim + 1, self.hidden_dim)
+        self.qpos_proj = nn.Linear(action_dim, self.hidden_dim)
         self.obstacle_proj = nn.Linear(obstacle_dim, self.hidden_dim)
         self.metadata_proj = nn.Linear(metadata_dim, self.hidden_dim)
 
