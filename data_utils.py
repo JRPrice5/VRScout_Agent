@@ -39,7 +39,7 @@ class EpisodicDataset(torch.utils.data.Dataset):
         jd, njs = get_jd_and_njs(metadata)
         anchor = poses[frame_idx, 0]
         obs_window, _ = get_obs_window(obstacles, jd, njs, anchor)
-        pose = poses[frame_idx]
+        pose = poses[frame_idx, 1:]
         action_window = get_action_window(actions, cfg.model.chunk_size, frame_idx)
 
         metadata = torch.from_numpy(metadata).float()
@@ -132,7 +132,7 @@ def get_norm_stats(dataset_dir, replay_names, indices):
         replay_name = replay_names[replay_idx]
         path = os.path.join(dataset_dir, replay_name)
         _, _, poses, actions = read_replay(path)
-        pose_scaler.partial_fit(np.expand_dims(poses[frame_idx], axis=0))
+        pose_scaler.partial_fit(np.expand_dims(poses[frame_idx, 1:], axis=0))
         action_scaler.partial_fit(
             get_action_window(actions, cfg.model.chunk_size, frame_idx)
         )
