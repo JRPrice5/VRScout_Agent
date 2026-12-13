@@ -1108,7 +1108,7 @@ class UnityVRInterface:
                         try:
                             all_actions = self.last_actions
                         except Exception:
-                            raise Exception("Error during last action setting')
+                            raise Exception("Error during last action setting")
 
                 if self.temporal_agg:
                     # Check if this is a new timestep or a repeated one
