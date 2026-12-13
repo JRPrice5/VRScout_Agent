@@ -165,6 +165,7 @@ class UnityVRInterface:
         self.temporal_agg = temporal_agg
         self.state_sight = 0
         self.is_paused = False
+        self.obs_idx = 0
 
         # Store DETR required parameters
         self.ckpt_dir = ckpt_dir
@@ -1078,12 +1079,14 @@ class UnityVRInterface:
             jd = self.metadata[1] * 30
 
             song_time = self.get_anchor_time()
-            window, _ = get_obs_window(self.obstacles, jd, njs, song_time)
+            window, self.obs_idx = get_obs_window(
+                self.obstacles, jd, njs, song_time, start_idx=self.obs_idx
+            )
             if self.state_sight != len(window):
                 self.state_sight = len(window)
                 # print(f"{song_time:.2f}s: {len(window)} obstacles")
-            print(f"from song start time step: {song_time * 60}")
-            print(f"timestep: {self.timestep}")
+            print(f"expected inferences: {(song_time * 60):.0f}")
+            print(f"current inferences: {self.timestep}")
 
             # Get action from policy
             if self.policy_class == "ACT":
