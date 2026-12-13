@@ -162,11 +162,10 @@ class DETRVAE(nn.Module):
             decoder_padding_mask = None
             metadata_embed = self.metadata_proj(metadata)
             obstacles_embed = self.obstacle_proj(obstacles)
-            print(f"obs:{obstacles_embed.shape}")
-            print(f"metadata:{torch.unsqueeze(metadata_embed, 0).shape}")
-
-            print(f"qpos:{torch.squeeze(qpos_embed, 0).shape}")
-            print(f"latent:{latent_input.shape}")
+            # print(f"obs:{obstacles_embed.shape}")
+            # print(f"metadata:{torch.unsqueeze(metadata_embed, 0).shape}")
+            # print(f"qpos:{torch.squeeze(qpos_embed, 0).shape}")
+            # print(f"latent:{latent_input.shape}")
             decoder_input = torch.cat(
                 [
                     obstacles_embed,
@@ -176,13 +175,19 @@ class DETRVAE(nn.Module):
                 ],
             )
 
-        hidden_state = self.decoder(
-            decoder_input, self.query_embed.weight, decoder_padding_mask
-        )[
-            0
-        ]  # src,mask,query_embed,pos_embed,latent_input,proprio_input,additional_pos_embed
+        try:
+            hidden_state = self.decoder(
+                decoder_input,
+                self.query_embed.weight,
+                obs_padding_mask=decoder_padding_mask,
+            )[0]
+        except Exception as e:
+            raise Exception(f"Error in decoding: {e}")
 
-        a_hat = self.action_head(hidden_state)
+        try:
+            a_hat = self.action_head(hidden_state)
+        except Exception as e:
+            raise Exception(f"Error in action head: {e}")
         return a_hat, [mean, logvar, prior_mean, prior_logvar]
 
 
