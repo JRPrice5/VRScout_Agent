@@ -1258,8 +1258,11 @@ class UnityVRInterface:
                 #       f"Target decay: {target_decay_factor:.4f}, Smoothed decay: {self.decay_factor:.4f}")
 
             # Post-process action using shared utility
+            print(f"raw action: {raw_action}")
             raw_action = raw_action.squeeze(0)
+            print(f"raw action (post squeeze): {raw_action}")
             action = postprocess_action_to_env(raw_action, self.stats)
+            print(f"action: {action}")
 
             # Convert to list for JSON serialization
             action_list = action.tolist()
@@ -1332,7 +1335,6 @@ def get_obstacles(message):
             raise RuntimeError("replay folder not found")
         difficulty = re.sub(r"\+", "Plus", difficulty)
         timescale = float(get_timescale(message))
-        print(Program.ExtractObstacles.__doc__)
         obstacles = Program.ExtractObstacles(
             folder_path,
             hash,

@@ -8,6 +8,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 from act_bs.config.root import RootConfig
+from act_bs.agent.action_utils import compute_continuous_loss
 from act_bs.agent.data_utils import (  # helper functions
     compute_dict_mean,
     detach_dict,
@@ -178,12 +179,29 @@ def train_bc(train_dataloader, val_dataloader, cfg):
                     actions=action,
                     obs_padding_mask=obs_mask,
                 )
+                rand_loss_dict = policy(
+                    metadata,
+                    torch.rand_like(obstacle_data).cuda(),
+                    qpos,
+                    actions=action,
+                    obs_padding_mask=obs_mask,
+                )
                 run.log(
                     {
                         "val/continuous": loss_dict["continuous_l1"],
                         "val/kl": loss_dict["kl"],
                         "val/overall": loss_dict["loss"],
+                        "qpos/continuous": compute_continuous_loss(
+                            torch.tile(qpos, (cfg.model.chunk_size, 1)), action
+                        ),
                         "epoch": epoch,
+                    }
+                )
+                run.log(
+                    {
+                        "val/randobs/continuous": rand_loss_dict["continuous_l1"],
+                        "val/randobs/kl": rand_loss_dict["kl"],
+                        "val/randobs/overall": rand_loss_dict["loss"],
                     }
                 )
                 epoch_dicts.append(loss_dict)
