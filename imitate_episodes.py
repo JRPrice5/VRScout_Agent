@@ -36,6 +36,11 @@ def main(cfg):
         num_replays,
         replay_names,
     )
+    random_dataloader, _, stats = load_data(
+        dataset_dir,
+        num_replays,
+        replay_names,
+    )
 
     # save dataset stats
     ckpt_dir = cfg.training.checkpoint_dir
@@ -45,7 +50,7 @@ def main(cfg):
     with open(stats_path, "wb") as f:
         pickle.dump(stats, f)
 
-    best_ckpt_info = train_bc(train_dataloader, val_dataloader, cfg)
+    best_ckpt_info = train_bc(train_dataloader, val_dataloader, random_dataloader, cfg)
     best_epoch, min_val_loss, best_state_dict = best_ckpt_info
 
     # save best checkpoint
@@ -70,7 +75,7 @@ def make_optimizer(policy_class, policy):
     return optimizer
 
 
-def train_bc(train_dataloader, val_dataloader, cfg):
+def train_bc(train_dataloader, val_dataloader, random_dataloader, cfg):
     num_epochs = cfg.training.epochs
     ckpt_dir = cfg.training.checkpoint_dir
     seed = cfg.training.seed
@@ -179,9 +184,11 @@ def train_bc(train_dataloader, val_dataloader, cfg):
                     actions=action,
                     obs_padding_mask=obs_mask,
                 )
+
+                _, obstacle_data, _, _, obs_mask = next(random_dataloader)
                 rand_loss_dict = policy(
                     metadata,
-                    torch.rand_like(obstacle_data).cuda(),
+                    obstacle_data,
                     qpos,
                     actions=action,
                     obs_padding_mask=obs_mask,
@@ -192,16 +199,16 @@ def train_bc(train_dataloader, val_dataloader, cfg):
                         "val/kl": loss_dict["kl"],
                         "val/overall": loss_dict["loss"],
                         "qpos/continuous": compute_continuous_loss(
-                            torch.tile(qpos, (cfg.model.chunk_size, 1)), action
+                            torch.tile(qpos, (cfg.model.chunk_size, 1)).cuda(), action
                         ),
                         "epoch": epoch,
                     }
                 )
                 run.log(
                     {
-                        "val/randobs/continuous": rand_loss_dict["continuous_l1"],
-                        "val/randobs/kl": rand_loss_dict["kl"],
-                        "val/randobs/overall": rand_loss_dict["loss"],
+                        "random_obs_window/continuous": rand_loss_dict["continuous_l1"],
+                        "random_obs_window/kl": rand_loss_dict["kl"],
+                        "random_obs_window/overall": rand_loss_dict["loss"],
                     }
                 )
                 epoch_dicts.append(loss_dict)
