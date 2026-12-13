@@ -1137,16 +1137,15 @@ class UnityVRInterface:
                                 current_prediction_idx, time_index
                             ]
                         except IndexError as e:
-                            raise IndexError(f'all actions indexing: e')
+                            raise IndexError(f'all buffer indexing: e')
                     else:
-                        try:
-                            # Fallback if buffer is not yet populated
-                            current_action = all_actions[:, time_index].squeeze(0)
-                        except IndexError as e:
-                            raise IndexError(f'all actions indexing: e')
+                        # Fallback if buffer is not yet populated
+                        current_action = all_actions[:, time_index].squeeze(0)
+                    except IndexError as e:
+                        raise IndexError(f'spotted: e')
 
-                        # For each valid past prediction, extract the action predicted for the current timestep
-                        if torch.any(valid_indices):
+                    # For each valid past prediction, extract the action predicted for the current timestep
+                    if torch.any(valid_indices):
                         valid_timesteps = self.prediction_timesteps[valid_indices]
                         valid_predictions = self.prediction_buffer[valid_indices]
 
