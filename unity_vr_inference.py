@@ -1588,7 +1588,7 @@ def main():
         host=args.host,
         port=args.port,
         temporal_agg=args.temporal_agg,
-        ckpt_dir=cfg.data.ckpt_dir,
+        ckpt_dir=cfg.model.ckpt_dir,
         compile_policy=args.compile,
         use_dynamic_window=args.use_dynamic_window,
         min_window_size=args.min_window_size,
