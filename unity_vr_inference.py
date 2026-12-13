@@ -1078,8 +1078,8 @@ class UnityVRInterface:
             if self.state_sight != len(window):
                 self.state_sight = len(window)
                 # print(f"{song_time:.2f}s: {len(window)} obstacles")
-                print(f"from song start time step: {song_time / 60}")
-                print(f"timestep: {self.timestep}")
+            print(f"from song start time step: {song_time * 60}")
+            print(f"timestep: {self.timestep}")
 
             # Get action from policy
             if self.policy_class == "ACT":
