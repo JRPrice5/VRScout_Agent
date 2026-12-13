@@ -163,6 +163,7 @@ class UnityVRInterface:
         self.host = host
         self.port = port
         self.temporal_agg = temporal_agg
+        self.state_sight = 0
 
         # Store DETR required parameters
         self.ckpt_dir = ckpt_dir
@@ -1073,7 +1074,9 @@ class UnityVRInterface:
 
             song_time = self.get_anchor_time()
             window, _ = get_obs_window(self.obstacles, jd, njs, song_time)
-            print(f"I see {len(window)} obstacles")
+            if self.state_sight != len(window):
+                self.state_sight = len(window)
+                print(f"{len(window)} obstacles")
 
             # Get action from policy
             if self.policy_class == "ACT":
