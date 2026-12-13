@@ -19,7 +19,6 @@ import socket
 import sys
 import threading
 import time
-from collections import deque
 
 from pythonnet import load
 from act_bs.data_pipeline.prepare_embeddings import combine_elements_and_walls
@@ -239,7 +238,7 @@ class UnityVRInterface:
 
         # Initialize temporal aggregation variables if needed
         if self.temporal_agg:
-            self.action_dim = len(self.stats["qpos_mean"]) - 1
+            self.action_dim = cfg.data.action_length
             self.prediction_buffer = (
                 None  # Will store predictions from past policy calls
             )
@@ -1078,25 +1077,38 @@ class UnityVRInterface:
             if self.policy_class == "ACT":
                 time_index = self.timestep
                 if time_index == 0:
-                    all_actions = self.policy(
-                        torch.from_numpy(self.metadata).cuda().to(torch.float),
-                        torch.from_numpy(window).cuda().to(torch.float),
-                        qpos.to(torch.float),
-                    )
-                    self.last_actions = all_actions  # Store for future timesteps
-                else:
-                    # Use previously computed actions if not querying on this timestep
-                    if self.last_actions is None:
-                        # First timestep or in case there's no previous action
+                    try:
                         all_actions = self.policy(
                             torch.from_numpy(self.metadata).cuda().to(torch.float),
                             torch.from_numpy(window).cuda().to(torch.float),
                             qpos.to(torch.float),
                         )
-                        self.last_actions = all_actions
+                        self.last_actions = all_actions  # Store for future timesteps
+                    except Exception:
+                        raise Exception(
+                            "Error during all action setting at time index 0"
+                        )
+                else:
+                    # Use previously computed actions if not querying on this timestep
+                    if self.last_actions is None:
+                        # First timestep or in case there's no previous action
+                        try:
+                            all_actions = self.policy(
+                                torch.from_numpy(self.metadata).cuda().to(torch.float),
+                                torch.from_numpy(window).cuda().to(torch.float),
+                                qpos.to(torch.float),
+                            )
+                            self.last_actions = all_actions
+                        except Exception:
+                            raise Exception(
+                                "Error during all action setting w/ no last actions"
+                            )
                         time_index = 0
                     else:
-                        all_actions = self.last_actions
+                        try:
+                            all_actions = self.last_actions
+                        except Exception:
+                            raise Exception("Error during last action setting')
 
                 if self.temporal_agg:
                     # Check if this is a new timestep or a repeated one
@@ -1105,9 +1117,12 @@ class UnityVRInterface:
                         self.last_unique_timestep = self.timestep
 
                     # Store the full chunk of predictions in the circular buffer
-                    self.prediction_buffer[self.buffer_index] = all_actions.squeeze(
-                        0
-                    )  # Remove batch dimension
+                    try:
+                        self.prediction_buffer[self.buffer_index] = all_actions.squeeze(
+                            0
+                        )  # Remove batch dimension
+                    except Exception as e:
+                        raise Exception("Error during prediction buffer  setting")
                     self.prediction_timesteps[self.buffer_index] = self.timestep
 
                     # Update buffer index for circular buffer behavior
@@ -1136,14 +1151,14 @@ class UnityVRInterface:
                             current_action = self.prediction_buffer[
                                 current_prediction_idx, time_index
                             ]
-                        except IndexError as e:
-                            raise IndexError(f"all buffer indexing: e")
+                        except Exception as e:
+                            raise Exception("Error pred buffer curr action setting")
                     else:
                         try:
                             # Fallback if buffer is not yet populated
                             current_action = all_actions[:, time_index].squeeze(0)
-                        except IndexError as e:
-                            raise IndexError(f"spotted: e")
+                        except Exception as e:
+                            raise Exception("Error all action curr action setting")
 
                     # For each valid past prediction, extract the action predicted for the current timestep
                     if torch.any(valid_indices):
@@ -1228,8 +1243,11 @@ class UnityVRInterface:
                         raw_action = current_action.unsqueeze(0)
                         actions_for_current = None
                 else:
-                    raw_action = all_actions[:, time_index]
-                    actions_for_current = None
+                    try:
+                        raw_action = all_actions[:, time_index]
+                        actions_for_current = None
+                    except Exception as e:
+                        raise Exception(f"line 1227: {e}")
 
             # Update action history for dynamic window sizing
             self._update_action_history(raw_action, qpos)
