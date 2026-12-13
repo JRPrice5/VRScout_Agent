@@ -60,7 +60,7 @@ class Transformer(nn.Module):
                 nn.init.xavier_uniform_(p)
 
     def forward(self, src, query_embed, obs_padding_mask=None):
-        # Src is (B, no_obs + 2) i.e. batch of concatenated obs list + metadata + qpos
+        assert len(src.shape) == 3, "decoder src wasnt of shape 3"
         src = src.permute(1, 0, 2)
 
         tgt = query_embed.unsqueeze(1).repeat(1, src.shape[1], 1)
