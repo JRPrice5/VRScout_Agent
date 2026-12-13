@@ -174,7 +174,6 @@ class DETRVAE(nn.Module):
                     torch.squeeze(qpos_embed, 0),
                     latent_input,
                 ],
-                axis=1,
             )
 
         hidden_state = self.decoder(
