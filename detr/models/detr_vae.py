@@ -145,29 +145,38 @@ class DETRVAE(nn.Module):
                 ],
                 axis=1,
             )
+            decoder_input = torch.cat(
+                [
+                    obstacles_embed,
+                    torch.unsqueeze(metadata_embed, 1),
+                    qpos_embed,
+                    torch.unsqueeze(latent_input, 1),
+                ],
+                axis=1,
+            )
         else:
             mean = logvar = None
             # Use prior mean for inference
             latent_sample = prior_mean
             latent_input = self.latent_out_proj(latent_sample)
             decoder_padding_mask = None
+            metadata_embed = self.metadata_proj(metadata)
+            obstacles_embed = self.obstacle_proj(obstacles)
+            print(f"obs:{obstacles_embed.shape}")
+            print(f"metadata:{torch.unsqueeze(metadata_embed, 0).shape}")
 
-        metadata_embed = self.metadata_proj(metadata)
-        obstacles_embed = self.obstacle_proj(obstacles)
-        print(f"obs:{obstacles_embed.shape}")
-        print(f"metadata:{torch.unsqueeze(metadata_embed, 1).shape}")
+            print(f"qpos:{torch.squeeze(qpos_embed, 0).shape}")
+            print(f"latent:{latent_input.shape}")
+            decoder_input = torch.cat(
+                [
+                    obstacles_embed,
+                    torch.unsqueeze(metadata_embed, 0),
+                    torch.squeeze(qpos_embed, 0),
+                    latent_input,
+                ],
+                axis=1,
+            )
 
-        print(f"qpos:{qpos_embed.shape}")
-        print(f"latent:{torch.unsqueeze(latent_input, 1).shape}")
-        decoder_input = torch.cat(
-            [
-                obstacles_embed,
-                torch.unsqueeze(metadata_embed, 1),
-                qpos_embed,
-                torch.unsqueeze(latent_input, 1),
-            ],
-            axis=1,
-        )
         hidden_state = self.decoder(
             decoder_input, self.query_embed.weight, decoder_padding_mask
         )[
