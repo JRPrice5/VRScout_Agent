@@ -11,8 +11,6 @@ Usage:
 """
 
 import argparse
-import base64
-import io
 import json
 import os
 import re
@@ -75,26 +73,11 @@ class UnityVRInterface:
         policy_class="ACT",
         host="127.0.0.1",
         port=5556,
-        camera_names=["camera1"],
         temporal_agg=True,
         ckpt_dir=None,
         compile_policy=False,
         task_name="default_task",
-        seed=0,
-        num_epochs=100,
-        kl_weight=5.0,
-        chunk_size=8,
-        hidden_dim=256,
-        dim_feedforward=1024,
-        lr=1e-4,
-        lr_backbone=1e-5,
-        backbone="resnet18",
-        enc_layers=4,
-        dec_layers=7,
-        nheads=8,
-        query_frequency=1,
         reverse_weighting=False,
-        activation="relu",
         use_dynamic_window=False,
         # Optimized parameter ranges
         min_window_size=8,
@@ -127,10 +110,6 @@ class UnityVRInterface:
         enable_dynamic_window_size=True,
         enable_dynamic_decay_factor=True,
         enable_dynamic_update_rate=True,
-        # Audio processing
-        use_audio=False,
-        input_sample_rate=48000,
-        audio_history_len=1,
     ):
         """
         Initialize the interface.
@@ -177,9 +156,6 @@ class UnityVRInterface:
             base_update_rate: Base update rate when not using dynamic adjustment
             update_rate_smoothing_factor: Smoothing factor for update rate adjustments (0-1)
             update_rate_history_size: Number of recent target update rates to track
-            use_audio: Whether to use audio features
-            input_sample_rate: Default input sample rate if not provided by client
-            audio_history_len: Number of audio embeddings to stack
         """
         self.obstacles = None
         self.metadata = None
@@ -187,69 +163,12 @@ class UnityVRInterface:
         self.timescale = None
         self.host = host
         self.port = port
-        self.camera_names = camera_names
         self.temporal_agg = temporal_agg
-
-        # Audio configuration
-        self.use_audio = use_audio
-        self.current_input_sample_rate = input_sample_rate
-        self.target_sample_rate = 16000
-        self.audio_window_seconds = 0.96  # YAMNet expects ~0.96s
-        self.audio_buffer_size = int(
-            self.target_sample_rate * self.audio_window_seconds
-        )
-        # self.audio_buffer = np.zeros(self.audio_buffer_size, dtype=np.float32)
-        self.audio_device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        self.audio_buffer_t = torch.zeros(
-            self.audio_buffer_size, dtype=torch.float32, device=self.audio_device
-        )
-        self.audio_history_len = audio_history_len
-
-        # YAMNet Caching
-        self.yamnet_interval = 0.48
-        self.last_yamnet_time = 0
-
-        # Initialize audio history ring buffer
-        self.audio_history = deque(maxlen=self.audio_history_len)
-        # Pre-fill with zeros
-        for _ in range(self.audio_history_len):
-            self.audio_history.append(
-                torch.zeros(1024, device=self.audio_device, dtype=torch.float32)
-            )
-
-        if self.use_audio:
-            print(
-                f"Initializing Audio Processing (YAMNet)... Default Input SR: {self.current_input_sample_rate}, Target SR: {self.target_sample_rate}"
-            )
-            # Initialize resampler
-            self._update_resampler(self.current_input_sample_rate)
-
-            # Load YAMNet model
-            try:
-                self.yamnet_model = hub.load("https://tfhub.dev/google/yamnet/1")
-                print("YAMNet model loaded successfully.")
-            except Exception as e:
-                print(f"Error loading YAMNet model: {e}")
-                self.use_audio = False  # Disable if model load fails
 
         # Store DETR required parameters
         self.ckpt_dir = ckpt_dir
         self.compile_policy = compile_policy
-        self.task_name = task_name
-        self.seed = seed
-        self.num_epochs = num_epochs
-        self.kl_weight = kl_weight
-        self.chunk_size = chunk_size
-        self.reverse_weighting = reverse_weighting
-        self.hidden_dim = hidden_dim
-        self.dim_feedforward = dim_feedforward
-        self.lr = lr
-        self.lr_backbone = lr_backbone
-        self.backbone = backbone
-        self.enc_layers = enc_layers
-        self.dec_layers = dec_layers
-        self.nheads = nheads
-        self.activation = activation
+        self.chunk_size = cfg.model.chunk_size
 
         # Dynamic window sizing parameters
         self.use_dynamic_window = use_dynamic_window
@@ -309,7 +228,6 @@ class UnityVRInterface:
 
         # Initialize inference variables
         self.timestep = 0
-        self.query_frequency = query_frequency
         self.last_actions = None
 
         # For dynamic window sizing sent to Unity
@@ -1158,15 +1076,13 @@ class UnityVRInterface:
 
             # Get action from policy
             if self.policy_class == "ACT":
-                # Only query the policy when needed based on query_frequency
-                time_index = self.timestep % self.query_frequency
+                time_index = self.timestep
                 if time_index == 0:
                     all_actions = self.policy(
                         torch.from_numpy(self.metadata).cuda().to(torch.float),
                         torch.from_numpy(window).cuda().to(torch.float),
                         qpos.to(torch.float),
                     )
-                    print(f"all actions: {all_actions}")
                     self.last_actions = all_actions  # Store for future timesteps
                 else:
                     # Use previously computed actions if not querying on this timestep
@@ -1177,7 +1093,6 @@ class UnityVRInterface:
                             torch.from_numpy(window).cuda().to(torch.float),
                             qpos.to(torch.float),
                         )
-                        print(f"all actions: {all_actions}")
                         self.last_actions = all_actions
                         time_index = 0
                     else:
@@ -1376,247 +1291,6 @@ class UnityVRInterface:
                 "enable_dynamic_update_rate": self.enable_dynamic_update_rate,
             }
 
-    def _update_resampler(self, input_sr):
-        """Update or create resampler if input sample rate changes"""
-        if input_sr != self.target_sample_rate:
-            print(
-                f"Updating audio resampler: {input_sr} Hz -> {self.target_sample_rate} Hz"
-            )
-            self.resampler = torchaudio.transforms.Resample(
-                input_sr, self.target_sample_rate
-            )
-            try:
-                self.resampler = self.resampler.to(self.audio_device)
-            except Exception as e:
-                print(
-                    f"Warning: Could not move resampler to {self.audio_device} ({e}). Falling back to CPU resampling."
-                )
-        else:
-            self.resampler = None
-
-    def _process_audio_data(self, state_data):
-        """
-        Process audio data from Unity
-
-        Args:
-            state_data: Dictionary containing state data from Unity
-
-        Returns:
-            Processed audio embedding tensor (1024-d)
-        """
-        if not self.use_audio:
-            return None
-
-        # Extract audio samples from state_data
-        # Expecting 'audio' key with list of float samples
-        new_samples = state_data.get("audio", [])
-
-        # Check for dynamic sample rate update
-        incoming_sr = state_data.get("audioSampleRate", 0)
-        if incoming_sr > 0 and incoming_sr != self.current_input_sample_rate:
-            self.current_input_sample_rate = incoming_sr
-            self._update_resampler(self.current_input_sample_rate)
-
-        if new_samples:
-            new_samples = np.array(new_samples, dtype=np.float32)
-            new_samples_t = torch.from_numpy(new_samples)
-            if self.audio_device.type == "cuda":
-                new_samples_t = new_samples_t.to(self.audio_device, non_blocking=True)
-
-            # Resample if necessary (prefer GPU when available)
-            if (
-                self.current_input_sample_rate != self.target_sample_rate
-                and hasattr(self, "resampler")
-                and self.resampler is not None
-            ):
-                try:
-                    waveform_t = new_samples_t.unsqueeze(0)  # [1, time]
-                    waveform_t = self.resampler(waveform_t)
-                    new_samples_t = waveform_t.squeeze(0)
-                except Exception as e:
-                    print(
-                        f"Warning: audio resample failed on {self.audio_device} ({e}). Falling back to CPU resampling."
-                    )
-                    try:
-                        waveform_cpu = torch.from_numpy(new_samples).unsqueeze(0)
-                        resampler_cpu = self.resampler
-                        try:
-                            resampler_cpu = resampler_cpu.to("cpu")
-                        except Exception:
-                            pass
-                        waveform_cpu = resampler_cpu(waveform_cpu)
-                        new_samples_t = waveform_cpu.squeeze(0).to(self.audio_device)
-                    except Exception as e2:
-                        print(
-                            f"Warning: audio resample CPU fallback also failed ({e2}). Using un-resampled audio."
-                        )
-                        new_samples_t = torch.from_numpy(new_samples).to(
-                            self.audio_device
-                        )
-
-            # Append to buffer (ring buffer style) on the chosen device
-            num_new = int(new_samples_t.numel())
-            if num_new > 0:
-                if num_new >= self.audio_buffer_size:
-                    self.audio_buffer_t.copy_(new_samples_t[-self.audio_buffer_size :])
-                else:
-                    self.audio_buffer_t = torch.roll(
-                        self.audio_buffer_t, shifts=-num_new, dims=0
-                    )
-                    self.audio_buffer_t[-num_new:] = new_samples_t
-                # Maintain CPU mirror only if something else relies on it
-                # self.audio_buffer = self.audio_buffer_t.detach().to('cpu').numpy()
-
-        # Check if it is time to run YAMNet inference
-        current_time = time.time()
-        if current_time - self.last_yamnet_time >= self.yamnet_interval:
-            # Get the window for inference
-            waveform = (
-                self.audio_buffer_t.detach()
-                .to("cpu")
-                .numpy()
-                .astype(np.float32, copy=False)
-            )
-
-            try:
-                # YAMNet expects a batch of waveforms: [N, samples]
-                scores, embeddings, spectrogram = self.yamnet_model(waveform)
-
-                # Take the latest frame
-                embedding = embeddings[-1]
-
-                # Convert to torch tensor
-                new_emb = torch.from_numpy(embedding.numpy()).to(
-                    device=self.audio_device, dtype=torch.float32
-                )  # [1024]
-
-                # Append to history ring buffer
-                self.audio_history.append(new_emb)
-
-                self.last_yamnet_time = current_time
-
-            except Exception as e:
-                print(f"Error in YAMNet inference: {e}")
-                # Fallback: keep using existing history
-
-        # Return stacked history [1, N, 1024]
-        # Stack list of [1024] -> [N, 1024] -> [1, N, 1024]
-        return torch.stack(list(self.audio_history)).unsqueeze(0)
-
-    def _process_image_data(self, state_data):
-        """
-        Process image data from Unity
-
-        Args:
-            state_data: Dictionary containing state data from Unity
-
-        Returns:
-            Processed image tensor ready for the policy
-        """
-        # Check the image format (raw, jpg, png, etc.)
-        image_format = state_data.get("imageFormat", "raw")
-        is_raw_format = image_format == "raw"
-        is_jpg_format = image_format == "jpg"
-
-        # Get image dimensions from state data
-        width = state_data.get("imageWidth", 224)
-        height = state_data.get("imageHeight", 224)
-
-        # Check if we have multiple cameras or just one
-        if "images" in state_data:
-            images_dict = state_data["images"]
-            all_cam_images = []
-
-            for cam_name in self.camera_names:
-                if cam_name in images_dict:
-                    # Decode base64 image
-                    img_data = base64.b64decode(images_dict[cam_name])
-
-                    if is_raw_format:
-                        # Process raw texture data
-                        # Reshape the raw bytes into a numpy array (RGB24 format - 3 bytes per pixel)
-                        img_array = np.frombuffer(img_data, dtype=np.uint8).reshape(
-                            height, width, 3
-                        )
-                    else:
-                        # Process encoded image (JPG/PNG)
-                        img = Image.open(io.BytesIO(img_data)).convert("RGB")
-                        img_array = np.array(img)
-
-                    all_cam_images.append(img_array)
-                else:
-                    print(f"Warning: Camera {cam_name} not found in Unity data")
-                    # Create a blank image
-                    blank_img = np.zeros((height, width, 3), dtype=np.uint8)
-                    all_cam_images.append(blank_img)
-        else:
-            # Single camera case
-            img_data = base64.b64decode(state_data["image"])
-
-            if is_raw_format:
-                # Process raw texture data
-                # Reshape the raw bytes into a numpy array (RGB24 format - 3 bytes per pixel)
-                img_array = np.frombuffer(img_data, dtype=np.uint8).reshape(
-                    height, width, 3
-                )
-            else:
-                # Process encoded image (JPG/PNG)
-                img = Image.open(io.BytesIO(img_data)).convert("RGB")
-                img_array = np.array(img)
-
-            all_cam_images = [img_array]
-
-        # Stack images and convert to tensor
-        all_cam_images = np.stack(all_cam_images, axis=0)
-
-        # Ensure all images are 3 channel RGB before converting to tensor
-        # Check if images are grayscale (1 channel)
-        if all_cam_images.ndim == 3 or (
-            all_cam_images.ndim == 4 and all_cam_images.shape[-1] == 1
-        ):
-            # If grayscale, duplicate to 3 channels
-            if all_cam_images.ndim == 3:  # No channel dimension
-                all_cam_images = np.repeat(
-                    all_cam_images[:, :, :, np.newaxis], 3, axis=-1
-                )
-            else:  # Has channel dim but it's 1
-                all_cam_images = np.repeat(all_cam_images, 3, axis=-1)
-
-        # Make sure the shape is [batch, height, width, 3]
-        # print(f"NumPy image shape: {all_cam_images.shape}")
-
-        # Convert to tensor (uint8) to minimize CPU-side work and copies
-        image_data = torch.from_numpy(all_cam_images)  # uint8 CPU tensor
-
-        # Permute to channel-first format expected by PyTorch: [batch, channels, height, width]
-        image_data = image_data.permute(
-            0, 3, 1, 2
-        )  # avoid .contiguous() unless required
-
-        # print(f"Final tensor shape (before adding camera dim): {image_data.shape}")
-
-        # CRITICAL FIX: Reshape to add camera dimension expected by DETR model
-        # The model expects [batch, num_cam, channel, height, width]
-        # Currently we have [num_cam, channel, height, width]
-        # Add a batch dimension at the start and reshape the tensor to have a camera dimension
-        if image_data.shape[0] > 1:
-            # We already have multiple cameras
-            # Need to add batch dimension: [num_cam, C, H, W] -> [1, num_cam, C, H, W]
-            image_data = image_data.unsqueeze(0)
-        else:
-            # We have a single camera view
-            # Need to reshape: [1, C, H, W] -> [1, 1, C, H, W]
-            image_data = image_data.unsqueeze(1)
-
-        # print(f"Final tensor shape (with camera dim): {image_data.shape}")
-
-        # Move to GPU as uint8 (smaller transfer), then convert to float and normalize IN-PLACE on GPU
-        image_data = image_data.to(device="cuda", non_blocking=True)
-        image_data = image_data.float()
-        image_data.div_(255.0)
-
-        return image_data
-
     def get_anchor_time(self):
         """Retrieves game time of player relative to song start, doesn't account for pausing"""
         return (time.perf_counter() - self.song_start) * self.timescale
@@ -1769,84 +1443,16 @@ def main():
     parser.add_argument(
         "--temporal_agg", action="store_true", help="Use temporal aggregation"
     )
-    parser.add_argument(
-        "--camera_names", type=str, nargs="+", default=["camera1"], help="Camera names"
-    )
-
     # Add required parameters for DETR module
-    parser.add_argument(
-        "--ckpt_dir",
-        type=str,
-        required=True,
-        help="Checkpoint directory (required by DETR)",
-    )
-    parser.add_argument(
-        "--task_name",
-        type=str,
-        default="default_task",
-        help="Task name (required by DETR)",
-    )
-    parser.add_argument(
-        "--seed", type=int, default=0, help="Random seed (required by DETR)"
-    )
-    parser.add_argument(
-        "--num_epochs",
-        type=int,
-        default=100,
-        help="Number of epochs (required by DETR)",
-    )
-    parser.add_argument(
-        "--kl_weight", type=float, default=5.0, help="KL Weight for ACT policy"
-    )
-    parser.add_argument(
-        "--chunk_size",
-        type=int,
-        default=8,
-        help="Chunk size for ACT policy (must match model training config)",
-    )
-    parser.add_argument(
-        "--hidden_dim", type=int, default=256, help="Hidden dimension for transformer"
-    )
-    parser.add_argument(
-        "--dim_feedforward",
-        type=int,
-        default=1024,
-        help="Feedforward dimension for transformer",
-    )
-    parser.add_argument("--lr", type=float, default=1e-4, help="Learning rate")
-    parser.add_argument(
-        "--lr_backbone", type=float, default=1e-5, help="Learning rate for backbone"
-    )
-    parser.add_argument(
-        "--backbone", type=str, default="resnet18", help="Backbone model"
-    )
-    parser.add_argument(
-        "--enc_layers", type=int, default=4, help="Number of encoder layers"
-    )
-    parser.add_argument(
-        "--dec_layers", type=int, default=7, help="Number of decoder layers"
-    )
-    parser.add_argument(
-        "--nheads", type=int, default=8, help="Number of attention heads"
-    )
-    parser.add_argument(
-        "--query_frequency",
-        type=int,
-        default=1,
-        help="How often to query the policy (in timesteps)",
-    )
     parser.add_argument(
         "--reverse_weighting",
         action="store_true",
         help="Use reverse weighting for temporal aggregation",
     )
-    parser.add_argument(
-        "--activation", type=str, default="relu", help="Activation function to use"
-    )
 
     # Dynamic window sizing arguments
     parser.add_argument(
-        "--use_dynamic_window", action="store_true", help="Use dynamic window sizing"
+        "--use_dynamic_window", action="store_false", help="Use dynamic window sizing"
     )
     parser.add_argument(
         "--min_window_size",
@@ -1964,21 +1570,6 @@ def main():
         help="Minimum allowed scale to avoid division by zero",
     )
 
-    # Audio arguments
-    parser.add_argument("--use_audio", action="store_true", help="Use audio features")
-    parser.add_argument(
-        "--input_sample_rate",
-        type=int,
-        default=48000,
-        help="Input sample rate for audio from Unity",
-    )
-    parser.add_argument(
-        "--audio_history_len",
-        type=int,
-        default=1,
-        help="Number of audio embeddings to stack",
-    )
-
     parser.add_argument(
         "--compile",
         action="store_true",
@@ -1992,34 +1583,13 @@ def main():
 
     args = parser.parse_args()
 
-    # If ckpt_dir is not provided, use the directory of ckpt_path
-    if args.ckpt_dir is None:
-        args.ckpt_dir = os.path.dirname(args.ckpt_path)
-
     interface = UnityVRInterface(
-        policy_class=args.policy_class,
+        policy_class=cfg.model.policy_class,
         host=args.host,
         port=args.port,
-        camera_names=args.camera_names,
         temporal_agg=args.temporal_agg,
-        ckpt_dir=args.ckpt_dir,
+        ckpt_dir=cfg.data.ckpt_dir,
         compile_policy=args.compile,
-        task_name=args.task_name,
-        seed=args.seed,
-        num_epochs=args.num_epochs,
-        kl_weight=args.kl_weight,
-        chunk_size=args.chunk_size,
-        reverse_weighting=args.reverse_weighting,
-        hidden_dim=args.hidden_dim,
-        dim_feedforward=args.dim_feedforward,
-        lr=args.lr,
-        lr_backbone=args.lr_backbone,
-        backbone=args.backbone,
-        enc_layers=args.enc_layers,
-        dec_layers=args.dec_layers,
-        nheads=args.nheads,
-        query_frequency=args.query_frequency,
-        activation=args.activation,
         use_dynamic_window=args.use_dynamic_window,
         min_window_size=args.min_window_size,
         max_window_size=args.max_window_size,
@@ -2039,9 +1609,6 @@ def main():
         adaptive_scale_beta_up=args.adaptive_scale_beta_up,
         adaptive_scale_beta_down=args.adaptive_scale_beta_down,
         adaptive_min_scale=args.adaptive_min_scale,
-        use_audio=args.use_audio,
-        input_sample_rate=args.input_sample_rate,
-        audio_history_len=args.audio_history_len,
     )
     interface.start_server()
 
