@@ -163,9 +163,9 @@ class UnityVRInterface:
         self.host = host
         self.port = port
         self.temporal_agg = temporal_agg
-        self.state_sight = 0
         self.is_paused = False
         self.obs_idx = 0
+        self.missed = 0
 
         # Store DETR required parameters
         self.ckpt_dir = ckpt_dir
@@ -1031,7 +1031,9 @@ class UnityVRInterface:
                                 response = json.dumps(action) + "END_OF_MESSAGE"
                                 self.client_socket.sendall(response.encode("utf-8"))
                                 if time.perf_counter() - start >= 0.0166:
-                                    print("Action missed")
+                                    self.missed += 1
+                                    print(time.perf_counter() - start)
+                                    print(f"Frame missed")
                         except json.JSONDecodeError:
                             print("Error decoding JSON from Unity")
                         except Exception as e:
@@ -1077,15 +1079,12 @@ class UnityVRInterface:
             njs = self.metadata[0] * 30
             jd = self.metadata[1] * 30
 
-            song_time = self.get_anchor_time()
+            song_time = (time.perf_counter() - self.song_start) * self.timescale
             window, self.obs_idx = get_obs_window(
                 self.obstacles, jd, njs, song_time, start_idx=self.obs_idx
             )
-            if self.state_sight != len(window):
-                self.state_sight = len(window)
-                # print(f"{song_time:.2f}s: {len(window)} obstacles")
-            print(f"expected inferences: {(song_time * 60):.0f}")
-            print(f"current inferences: {self.timestep}")
+            # print(f"expected inferences: {(song_time * 60):.0f}")
+            # print(f"current inferences: {self.timestep}")
 
             # Get action from policy
             if self.policy_class == "ACT":
@@ -1103,12 +1102,9 @@ class UnityVRInterface:
                         self.last_unique_timestep = self.timestep
 
                     # Store the full chunk of predictions in the circular buffer
-                    try:
-                        self.prediction_buffer[self.buffer_index] = all_actions.squeeze(
-                            0
-                        )  # Remove batch dimension
-                    except Exception as e:
-                        raise Exception("Error during prediction buffer  setting")
+                    self.prediction_buffer[self.buffer_index] = all_actions.squeeze(
+                        0
+                    )  # Remove batch dimension
                     self.prediction_timesteps[self.buffer_index] = self.timestep
 
                     # Update buffer index for circular buffer behavior
@@ -1223,11 +1219,8 @@ class UnityVRInterface:
                         raw_action = current_action.unsqueeze(0)
                         actions_for_current = None
                 else:
-                    try:
-                        raw_action = all_actions[:, 0]
-                        actions_for_current = None
-                    except Exception as e:
-                        raise Exception(f"line 1227: {e}")
+                    raw_action = all_actions[:, 0]
+                    actions_for_current = None
 
             # Update action history for dynamic window sizing
             self._update_action_history(raw_action, qpos)
@@ -1294,10 +1287,6 @@ class UnityVRInterface:
                 "enable_dynamic_decay_factor": self.enable_dynamic_decay_factor,
                 "enable_dynamic_update_rate": self.enable_dynamic_update_rate,
             }
-
-    def get_anchor_time(self):
-        """Retrieves game time of player relative to song start, doesn't account for pausing"""
-        return (time.perf_counter() - self.song_start) * self.timescale
 
     def _sirastatus_event_handler(self):
         with connect(

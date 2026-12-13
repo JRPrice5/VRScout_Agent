@@ -81,26 +81,21 @@ def get_obs_window(obstacles, jd, njs, anchor, start_idx=0):
         obstacle = obstacles[i]
         start = obstacle[0]
         end = obstacle[27]
-        # print(start, end)
-        # print(start, end, anchor, spawn)
 
         # Early stopping on assumption obstacles are ordered by start time
         if start > spawn:
             break
 
-        # Never true
         if (
             (anchor <= start <= spawn)
             or (anchor <= end <= spawn)
             or (start <= anchor and end >= spawn)
         ):
-            tmp_obstacle = obstacle.copy()
-            tmp_obstacle[0] = 0 if start <= anchor else start - anchor
-            window.append(tmp_obstacle[:-1])
+            rel_time = 0 if start <= anchor else start - anchor
+            window.append(np.concat(np.array(rel_time), obstacle[1:-1]))
 
     if not window:
-        empty_obs = np.zeros(cfg.data.obstacle_length)
-        window.append(empty_obs)
+        window.append(np.zeros(cfg.data.obstacle_length))
     return np.array(window), i
 
 
