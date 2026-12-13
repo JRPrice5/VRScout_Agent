@@ -92,7 +92,7 @@ def get_obs_window(obstacles, jd, njs, anchor, start_idx=0):
             or (start <= anchor and end >= spawn)
         ):
             rel_time = 0 if start <= anchor else start - anchor
-            window.append(np.concatenate((np.array(rel_time), obstacle[1:-1])))
+            window.append(np.concatenate((np.array([rel_time]), obstacle[1:-1])))
 
     if not window:
         window.append(np.zeros(cfg.data.obstacle_length))
