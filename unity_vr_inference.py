@@ -987,7 +987,6 @@ class UnityVRInterface:
 
                     # Check if we have a complete message
                     if b"END_OF_MESSAGE" in data_buffer:
-                        start = time.perf_counter()
                         # Extract the complete message
                         message_end = data_buffer.find(b"END_OF_MESSAGE")
                         message = data_buffer[:message_end]
@@ -1030,10 +1029,6 @@ class UnityVRInterface:
                                 # Send action back to Unity
                                 response = json.dumps(action) + "END_OF_MESSAGE"
                                 self.client_socket.sendall(response.encode("utf-8"))
-                                if time.perf_counter() - start >= 0.0166:
-                                    self.missed += 1
-                                    print(time.perf_counter() - start)
-                                    print(f"Frame missed")
                         except json.JSONDecodeError:
                             print("Error decoding JSON from Unity")
                         except Exception as e:
@@ -1079,7 +1074,6 @@ class UnityVRInterface:
             njs = self.metadata[0] * 30
             jd = self.metadata[1] * 30
 
-            song_time = (time.perf_counter() - self.song_start) * self.timescale
             window, self.obs_idx = get_obs_window(
                 self.obstacles, jd, njs, song_time, start_idx=self.obs_idx
             )
