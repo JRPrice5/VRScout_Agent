@@ -1030,9 +1030,8 @@ class UnityVRInterface:
                                 # Send action back to Unity
                                 response = json.dumps(action) + "END_OF_MESSAGE"
                                 self.client_socket.sendall(response.encode("utf-8"))
-                                print(
-                                    f"Inference duration: {time.perf_counter() - start}"
-                                )
+                                if time.perf_counter() - start >= 0.0166:
+                                    print("Action missed")
                         except json.JSONDecodeError:
                             print("Error decoding JSON from Unity")
                         except Exception as e:
