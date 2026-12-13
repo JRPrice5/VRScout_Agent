@@ -164,6 +164,7 @@ class UnityVRInterface:
         self.port = port
         self.temporal_agg = temporal_agg
         self.state_sight = 0
+        self.is_paused = False
 
         # Store DETR required parameters
         self.ckpt_dir = ckpt_dir
@@ -1076,7 +1077,9 @@ class UnityVRInterface:
             window, _ = get_obs_window(self.obstacles, jd, njs, song_time)
             if self.state_sight != len(window):
                 self.state_sight = len(window)
-                print(f"{song_time:.2f}s: {len(window)} obstacles")
+                # print(f"{song_time:.2f}s: {len(window)} obstacles")
+                print(f"song time: {song_time:.2f}")
+                print(f"timestep: {self.timestep}")
 
             # Get action from policy
             if self.policy_class == "ACT":
@@ -1309,9 +1312,9 @@ class UnityVRInterface:
                 elif message["event"] == "hello":
                     print("hello")
                 elif message["event"] == "pause":
-                    pass
+                    self.is_paused = True
                 elif message["event"] == "resume":
-                    pass
+                    self.is_paused = False
                 elif message["event"] == "restart":
                     pass
                 elif message["event"] == "menu":
