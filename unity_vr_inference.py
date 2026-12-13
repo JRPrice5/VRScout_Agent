@@ -942,17 +942,20 @@ class UnityVRInterface:
                     # Accept with timeout to allow for keyboard interrupts
                     self.client_socket, addr = self.socket.accept()
                     print(f"Connected to Unity client at {addr}")
+
+                    # Handle client in a separate thread
+                    client_thread = threading.Thread(target=self._handle_client)
+                    client_thread.daemon = True
+                    client_thread.start()
+
                     event_handler_thread = threading.Thread(
                         target=self._sirastatus_event_handler
                     )
                     event_handler_thread.daemon = True
                     event_handler_thread.start()
 
-                    # Handle client in a separate thread
-                    client_thread = threading.Thread(target=self._handle_client)
-                    client_thread.daemon = True
-                    client_thread.start()
                     client_thread.join()
+
                 except TimeoutError:
                     # This is expected, just continue the loop to check if we should still be running
                     continue
@@ -1152,7 +1155,6 @@ class UnityVRInterface:
             jd = self.metadata[1] * 30
 
             window, _ = get_obs_window(self.obstacles, jd, njs, self.get_anchor_time())
-            window = (torch.from_numpy(window).cuda().to(torch.float),)
 
             # Get action from policy
             if self.policy_class == "ACT":
@@ -1161,7 +1163,7 @@ class UnityVRInterface:
                 if time_index == 0:
                     all_actions = self.policy(
                         torch.from_numpy(self.metadata).cuda().to(torch.float),
-                        window,
+                        torch.from_numpy(window).cuda().to(torch.float),
                         qpos.to(torch.float),
                     )
                     print(f"all actions: {all_actions}")
@@ -1171,9 +1173,9 @@ class UnityVRInterface:
                     if self.last_actions is None:
                         # First timestep or in case there's no previous action
                         all_actions = self.policy(
-                            torch.from_numpy(self.metadata).cuda(),
-                            window,
-                            qpos,
+                            torch.from_numpy(self.metadata).cuda().to(torch.float),
+                            torch.from_numpy(window).cuda().to(torch.float),
+                            qpos.to(torch.float),
                         )
                         print(f"all actions: {all_actions}")
                         self.last_actions = all_actions
@@ -1630,11 +1632,11 @@ class UnityVRInterface:
                     print("song start")
                     self.song_start = time.perf_counter()
                     self.obstacles = get_obstacles(message)
-                    print(f"Retrieved obstacles as {self.obstacles}")
+                    print(f"Retrieved obstacles as {self.obstacles.shape}")
                     self.metadata = get_metadata(message)
                     print(f"Retrieved metadata as {self.metadata}")
                     self.timescale = get_timescale(message)
-                    print(f"Retrieved obstacles as {self.timescale}")
+                    print(f"Retrieved timescale as {self.timescale}")
                 elif message["event"] == "hello":
                     print("hello")
                 elif message["event"] == "pause":
