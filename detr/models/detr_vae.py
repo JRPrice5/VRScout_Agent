@@ -138,6 +138,8 @@ class DETRVAE(nn.Module):
             logvar = latent_info[:, self.latent_dim :]
             latent_sample = reparametrize(mean, logvar)
             latent_input = self.latent_out_proj(latent_sample)
+            metadata_embed = self.metadata_proj(metadata)
+            obstacles_embed = self.obstacle_proj(obstacles)
             decoder_padding_mask = torch.cat(
                 [
                     obs_padding_mask,
