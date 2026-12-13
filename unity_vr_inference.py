@@ -1119,18 +1119,12 @@ class UnityVRInterface:
                         self.buffer_index - 1
                     ) % self.max_window_size
                     if self.prediction_timesteps[current_prediction_idx] >= 0:
-                        try:
-                            current_action = self.prediction_buffer[
-                                current_prediction_idx, time_index
-                            ]
-                        except Exception as e:
-                            raise Exception("Error pred buffer curr action setting")
+                        current_action = self.prediction_buffer[
+                            current_prediction_idx, 0
+                        ]
                     else:
-                        try:
-                            # Fallback if buffer is not yet populated
-                            current_action = all_actions[:, time_index].squeeze(0)
-                        except Exception as e:
-                            raise Exception("Error all action curr action setting")
+                        # Fallback if buffer is not yet populated
+                        current_action = all_actions[:, 0].squeeze(0)
 
                     # For each valid past prediction, extract the action predicted for the current timestep
                     if torch.any(valid_indices):
@@ -1216,7 +1210,7 @@ class UnityVRInterface:
                         actions_for_current = None
                 else:
                     try:
-                        raw_action = all_actions[:, time_index]
+                        raw_action = all_actions[:, 0]
                         actions_for_current = None
                     except Exception as e:
                         raise Exception(f"line 1227: {e}")
