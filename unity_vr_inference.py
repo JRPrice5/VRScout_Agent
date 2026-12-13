@@ -986,6 +986,7 @@ class UnityVRInterface:
 
                     # Check if we have a complete message
                     if b"END_OF_MESSAGE" in data_buffer:
+                        start = time.perf_counter()
                         # Extract the complete message
                         message_end = data_buffer.find(b"END_OF_MESSAGE")
                         message = data_buffer[:message_end]
@@ -1028,6 +1029,9 @@ class UnityVRInterface:
                                 # Send action back to Unity
                                 response = json.dumps(action) + "END_OF_MESSAGE"
                                 self.client_socket.sendall(response.encode("utf-8"))
+                                print(
+                                    f"Inference duration: {time.perf_counter() - start}"
+                                )
                         except json.JSONDecodeError:
                             print("Error decoding JSON from Unity")
                         except Exception as e:
