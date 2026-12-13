@@ -1075,40 +1075,12 @@ class UnityVRInterface:
 
             # Get action from policy
             if self.policy_class == "ACT":
-                time_index = self.timestep
-                if time_index == 0:
-                    try:
-                        all_actions = self.policy(
-                            torch.from_numpy(self.metadata).cuda().to(torch.float),
-                            torch.from_numpy(window).cuda().to(torch.float),
-                            qpos.to(torch.float),
-                        )
-                        self.last_actions = all_actions  # Store for future timesteps
-                    except Exception:
-                        raise Exception(
-                            "Error during all action setting at time index 0"
-                        )
-                else:
-                    # Use previously computed actions if not querying on this timestep
-                    if self.last_actions is None:
-                        # First timestep or in case there's no previous action
-                        try:
-                            all_actions = self.policy(
-                                torch.from_numpy(self.metadata).cuda().to(torch.float),
-                                torch.from_numpy(window).cuda().to(torch.float),
-                                qpos.to(torch.float),
-                            )
-                            self.last_actions = all_actions
-                        except Exception:
-                            raise Exception(
-                                "Error during all action setting w/ no last actions"
-                            )
-                        time_index = 0
-                    else:
-                        try:
-                            all_actions = self.last_actions
-                        except Exception:
-                            raise Exception("Error during last action setting")
+                all_actions = self.policy(
+                    torch.from_numpy(self.metadata).cuda().to(torch.float),
+                    torch.from_numpy(window).cuda().to(torch.float),
+                    qpos.to(torch.float),
+                )
+                self.last_actions = all_actions  # Store for future timesteps
 
                 if self.temporal_agg:
                     # Check if this is a new timestep or a repeated one
