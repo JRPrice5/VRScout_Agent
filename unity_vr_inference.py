@@ -1076,7 +1076,7 @@ class UnityVRInterface:
             window, _ = get_obs_window(self.obstacles, jd, njs, song_time)
             if self.state_sight != len(window):
                 self.state_sight = len(window)
-                print(f"{len(window)} obstacles")
+                print(f"{song_time:.2f}s: {len(window)} obstacles")
 
             # Get action from policy
             if self.policy_class == "ACT":
