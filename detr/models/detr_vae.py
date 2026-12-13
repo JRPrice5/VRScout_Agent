@@ -138,30 +138,33 @@ class DETRVAE(nn.Module):
             logvar = latent_info[:, self.latent_dim :]
             latent_sample = reparametrize(mean, logvar)
             latent_input = self.latent_out_proj(latent_sample)
+            decoder_padding_mask = torch.cat(
+                [
+                    obs_padding_mask,
+                    torch.zeros((batch_size, 3), dtype=bool).cuda(),
+                ],
+                axis=1,
+            )
         else:
             mean = logvar = None
             # Use prior mean for inference
             latent_sample = prior_mean
             latent_input = self.latent_out_proj(latent_sample)
+            decoder_padding_mask = None
 
         metadata_embed = self.metadata_proj(metadata)
         obstacles_embed = self.obstacle_proj(obstacles)
+        print(f"obs:{obstacles_embed.shape}")
+        print(f"metadata:{torch.unsqueeze(metadata_embed, 1).shape}")
+
+        print(f"qpos:{qpos_embed.shape}")
+        print(f"latent:{torch.unsqueeze(latent_input, 1).shape}")
         decoder_input = torch.cat(
             [
                 obstacles_embed,
                 torch.unsqueeze(metadata_embed, 1),
                 qpos_embed,
                 torch.unsqueeze(latent_input, 1),
-            ],
-            axis=1,
-        )
-        device = "cpu"
-        if torch.cuda.is_available():
-            device = "cuda"
-        decoder_padding_mask = torch.cat(
-            [
-                obs_padding_mask,
-                torch.zeros((batch_size, 3), device=device, dtype=bool),
             ],
             axis=1,
         )
