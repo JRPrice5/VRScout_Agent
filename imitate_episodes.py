@@ -37,9 +37,7 @@ def main(cfg):
         replay_names,
     )
     _, random_dataloader, _ = load_data(
-        dataset_dir,
-        num_replays,
-        replay_names,
+        dataset_dir, num_replays, replay_names, rand_obs=True
     )
 
     # save dataset stats

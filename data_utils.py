@@ -16,13 +16,16 @@ cfg = OmegaConf.structured(RootConfig)
 
 
 class EpisodicDataset(torch.utils.data.Dataset):
-    def __init__(self, dataset_dir, norm_stats, sample_indices, replay_names):
+    def __init__(
+        self, dataset_dir, norm_stats, sample_indices, replay_names, rand_obs=False
+    ):
         super(EpisodicDataset).__init__()
         self.cfg = OmegaConf.structured(RootConfig)
         self.dataset_dir = dataset_dir
         self.replay_names = replay_names
         self.sample_indices = sample_indices
         self.norm_stats = norm_stats
+        self.rand_obs = rand_obs
 
     def __len__(self):
         return len(self.sample_indices)
@@ -37,8 +40,12 @@ class EpisodicDataset(torch.utils.data.Dataset):
         )
 
         jd, njs = get_jd_and_njs(metadata)
-        anchor = poses[frame_idx, 0]
-        obs_window, _ = get_obs_window(obstacles, jd, njs, anchor)
+        if self.rand_obs:
+            anchor = get_random_anchor(poses, jd, njs)
+            obs_window, _ = get_obs_window(obstacles, jd, njs, anchor)
+        else:
+            anchor = poses[frame_idx, 0]
+            obs_window, _ = get_obs_window(obstacles, jd, njs, anchor)
         pose = poses[frame_idx, 1:]
         action_window = get_action_window(actions, cfg.model.chunk_size, frame_idx)
 
@@ -71,6 +78,15 @@ def get_action_window(actions, window_length, frame):
             "Tried to get an action window from the last few frames of a replay"
         )
     return actions[frame : frame + window_length]
+
+
+def get_random_anchor(poses, jd, njs):
+    window_duration = jd / (2 * njs)
+    song_duration = poses[-1, 0]
+    anchor = np.random.choice(poses[:, 0])
+    while anchor + window_duration > song_duration:
+        anchor = np.random.choice(poses[:, 0])
+    return anchor
 
 
 def get_obs_window(obstacles, jd, njs, anchor, start_idx=0):
@@ -180,7 +196,7 @@ def get_sample_idxs(replay_names, sample_ratio):
     return np.array(sample_locations)
 
 
-def load_data(dataset_dir, num_replays, all_replay_names):
+def load_data(dataset_dir, num_replays, all_replay_names, rand_obs=False):
     """Create train/val DataLoaders.
 
     - Default: EpisodicDataset for both splits (backward compatible).
@@ -234,7 +250,9 @@ def load_data(dataset_dir, num_replays, all_replay_names):
     train_dataset = EpisodicDataset(
         dataset_dir, norm_stats, train_indices, replay_names
     )
-    val_dataset = EpisodicDataset(dataset_dir, norm_stats, val_indices, replay_names)
+    val_dataset = EpisodicDataset(
+        dataset_dir, norm_stats, val_indices, replay_names, rand_obs=rand_obs
+    )
 
     # DataLoader configuration
     n_workers = int(os.environ.get("SLURM_CPUS_PER_TASK", cfg.data.cores))
