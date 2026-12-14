@@ -91,24 +91,29 @@ def get_random_anchor(poses, jd, njs):
 
 def get_obs_window(obstacles, jd, njs, anchor, start_idx=0):
     window = []
-    spawn = anchor + jd / (2 * njs)
+    duration = jd / (2 * njs)
+    spawn = anchor + duration
+    despawn = anchor - duration
 
     for i in range(start_idx, len(obstacles)):
         obstacle = obstacles[i]
         start = obstacle[0]
-        end = obstacle[27]
+        end = obstacle[1]
 
         # Early stopping on assumption obstacles are ordered by start time
         if start > spawn:
             break
 
         if (
-            (anchor <= start <= spawn)
+            (despawn <= start <= spawn)
             or (anchor <= end <= spawn)
-            or (start <= anchor and end >= spawn)
+            or (start <= despawn and end >= spawn)
         ):
-            rel_time = 0 if start <= anchor else start - anchor
-            window.append(np.concatenate((np.array([rel_time]), obstacle[1:-1])))
+            rel_start = (start - anchor) / duration
+            rel_end = (end - anchor) / duration
+            window.append(
+                np.concatenate((np.array([rel_start, rel_end]), obstacle[2:]))
+            )
 
     if not window:
         window.append(np.zeros(cfg.data.obstacle_length))
