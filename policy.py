@@ -36,8 +36,6 @@ class ACTPolicy(nn.Module):
         # Convert inputs to float32 to match model weights
         qpos = qpos.float()
         if isinstance(actions, torch.Tensor):  # training time
-            actions = actions[:, : self.model.num_queries].float()
-
             a_hat, (mu, logvar, prior_mu, prior_logvar) = self.model(
                 metadata,
                 obstacle_data,

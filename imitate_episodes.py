@@ -36,7 +36,7 @@ def main(cfg):
         num_replays,
         replay_names,
     )
-    random_dataloader, _, stats = load_data(
+    _, random_dataloader, _ = load_data(
         dataset_dir,
         num_replays,
         replay_names,
@@ -162,11 +162,60 @@ def train_bc(train_dataloader, val_dataloader, random_dataloader, cfg):
     )
     for epoch in tqdm(range(start_epoch, num_epochs)):
         print(f"\nEpoch {epoch}")
-        # validation
-        with torch.inference_mode():
-            policy.eval()
-            epoch_dicts = []
-            for batch_idx, data in enumerate(val_dataloader):
+        if cfg.training.num_replays != 1:
+            # validation
+            with torch.inference_mode():
+                policy.eval()
+                epoch_dicts = []
+                for batch_idx, data in enumerate(val_dataloader):
+                    metadata, obstacle_data, qpos, action, obs_mask = data
+                    if torch.cuda.is_available():
+                        metadata, obstacle_data, qpos, action, obs_mask = (
+                            metadata.cuda(),
+                            obstacle_data.cuda(),
+                            qpos.cuda(),
+                            action.cuda(),
+                            obs_mask.cuda(),
+                        )
+
+                    loss_dict = policy(
+                        metadata,
+                        obstacle_data,
+                        qpos,
+                        actions=action,
+                        obs_padding_mask=obs_mask,
+                    )
+                    run.log(
+                        {
+                            "val/continuous": loss_dict["continuous_l1"],
+                            "val/kl": loss_dict["kl"],
+                            "val/overall": loss_dict["loss"],
+                            "qpos/continuous": compute_continuous_loss(
+                                qpos.unsqueeze(-2).expand(-1, cfg.model.chunk_size, -1),
+                                action,
+                            ),
+                            "epoch": epoch,
+                        }
+                    )
+                    epoch_dicts.append(loss_dict)
+                epoch_summary = compute_dict_mean(epoch_dicts)
+                validation_history.append(epoch_summary)
+
+                epoch_val_loss = epoch_summary["loss"]
+                if epoch_val_loss < min_val_loss:
+                    min_val_loss = epoch_val_loss
+                    best_ckpt_info = (
+                        epoch,
+                        min_val_loss,
+                        deepcopy(policy.state_dict()),
+                    )
+            print(f"Val loss:   {epoch_val_loss:.5f}")
+            summary_string = ""
+            for k, v in epoch_summary.items():
+                summary_string += f"{k}: {v.item():.3f} "
+            print(summary_string)
+
+            for batch_idx, data in enumerate(random_dataloader):
                 metadata, obstacle_data, qpos, action, obs_mask = data
                 if torch.cuda.is_available():
                     metadata, obstacle_data, qpos, action, obs_mask = (
@@ -176,7 +225,6 @@ def train_bc(train_dataloader, val_dataloader, random_dataloader, cfg):
                         action.cuda(),
                         obs_mask.cuda(),
                     )
-
                 loss_dict = policy(
                     metadata,
                     obstacle_data,
@@ -184,47 +232,14 @@ def train_bc(train_dataloader, val_dataloader, random_dataloader, cfg):
                     actions=action,
                     obs_padding_mask=obs_mask,
                 )
-
-                _, obstacle_data, _, _, obs_mask = next(iter(random_dataloader))
-                rand_loss_dict = policy(
-                    metadata,
-                    obstacle_data,
-                    qpos,
-                    actions=action,
-                    obs_padding_mask=obs_mask,
-                )
                 run.log(
                     {
-                        "val/continuous": loss_dict["continuous_l1"],
-                        "val/kl": loss_dict["kl"],
-                        "val/overall": loss_dict["loss"],
-                        "qpos/continuous": compute_continuous_loss(
-                            qpos.unsqueeze(-2).expand(-1, cfg.model.chunk_size, -1),
-                            action,
-                        ),
+                        "random_obs_window/continuous": loss_dict["continuous_l1"],
+                        "random_obs_window/kl": loss_dict["kl"],
+                        "random_obs_window/overall": loss_dict["loss"],
                         "epoch": epoch,
                     }
                 )
-                run.log(
-                    {
-                        "random_obs_window/continuous": rand_loss_dict["continuous_l1"],
-                        "random_obs_window/kl": rand_loss_dict["kl"],
-                        "random_obs_window/overall": rand_loss_dict["loss"],
-                    }
-                )
-                epoch_dicts.append(loss_dict)
-            epoch_summary = compute_dict_mean(epoch_dicts)
-            validation_history.append(epoch_summary)
-
-            epoch_val_loss = epoch_summary["loss"]
-            if epoch_val_loss < min_val_loss:
-                min_val_loss = epoch_val_loss
-                best_ckpt_info = (epoch, min_val_loss, deepcopy(policy.state_dict()))
-        print(f"Val loss:   {epoch_val_loss:.5f}")
-        summary_string = ""
-        for k, v in epoch_summary.items():
-            summary_string += f"{k}: {v.item():.3f} "
-        print(summary_string)
 
         # training
         policy.train()

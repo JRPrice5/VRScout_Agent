@@ -191,6 +191,27 @@ def load_data(dataset_dir, num_replays, all_replay_names):
     batch_size_val = cfg.validation.batch_size
     replay_names = np.random.choice(all_replay_names, size=num_replays)
     sample_idxs = get_sample_idxs(replay_names, cfg.training.sample_ratio)
+    if num_replays == 1:
+        # construct datasets
+        dummy_norm_stats = {
+            "qpos_mean": 0,
+            "qpos_std": 1,
+            "action_mean": 0,
+            "action_std": 1,
+        }
+        dataset = EpisodicDataset(
+            dataset_dir, dummy_norm_stats, sample_idxs, replay_names
+        )
+
+        # DataLoader configuration
+        dataloader = DataLoader(
+            dataset,
+            batch_size=1,
+            shuffle=True,
+            pin_memory=True,
+            collate_fn=collate_fn,
+        )
+        return dataloader, None, dummy_norm_stats
 
     print(f"\nData from: {dataset_dir}\n")
     # obtain train/val split at episode level
