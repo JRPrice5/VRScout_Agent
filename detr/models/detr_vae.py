@@ -140,10 +140,15 @@ class DETRVAE(nn.Module):
             latent_input = self.latent_out_proj(latent_sample)
             metadata_embed = self.metadata_proj(metadata)
             obstacles_embed = self.obstacle_proj(obstacles)
+            extras_mask = (
+                torch.zeros((batch_size, 3), dtype=bool)
+                if not torch.cuda.is_available()
+                else torch.zeros((batch_size, 3), dtype=bool).cuda()
+            )
             decoder_padding_mask = torch.cat(
                 [
                     obs_padding_mask,
-                    torch.zeros((batch_size, 3), dtype=bool).cuda(),
+                    extras_mask,
                 ],
                 axis=1,
             )
@@ -164,10 +169,6 @@ class DETRVAE(nn.Module):
             decoder_padding_mask = None
             metadata_embed = self.metadata_proj(metadata)
             obstacles_embed = self.obstacle_proj(obstacles)
-            # print(f"obs:{obstacles_embed.shape}")
-            # print(f"metadata:{torch.unsqueeze(metadata_embed, 0).shape}")
-            # print(f"qpos:{torch.squeeze(qpos_embed, 0).shape}")
-            # print(f"latent:{latent_input.shape}")
             decoder_input = torch.cat(
                 [
                     obstacles_embed,

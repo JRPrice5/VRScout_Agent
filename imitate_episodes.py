@@ -199,7 +199,8 @@ def train_bc(train_dataloader, val_dataloader, random_dataloader, cfg):
                         "val/kl": loss_dict["kl"],
                         "val/overall": loss_dict["loss"],
                         "qpos/continuous": compute_continuous_loss(
-                            torch.tile(qpos, (cfg.model.chunk_size, 1)).cuda(), action
+                            qpos.unsqueeze(-2).expand(-1, cfg.model.chunk_size, -1),
+                            action,
                         ),
                         "epoch": epoch,
                     }
