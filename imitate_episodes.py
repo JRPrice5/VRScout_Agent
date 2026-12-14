@@ -185,7 +185,7 @@ def train_bc(train_dataloader, val_dataloader, random_dataloader, cfg):
                     obs_padding_mask=obs_mask,
                 )
 
-                _, obstacle_data, _, _, obs_mask = next(random_dataloader)
+                _, obstacle_data, _, _, obs_mask = next(iter(random_dataloader))
                 rand_loss_dict = policy(
                     metadata,
                     obstacle_data,
