@@ -1058,6 +1058,12 @@ class UnityVRInterface:
                 self.client_socket.close()
                 self.client_socket = None
 
+    def _get_song_time(self):
+        try:
+            song_time = time.perf_counter() - self.song_start
+        except TypeError as e:
+            raise RuntimeError("Tried to calculate song time before song started")
+
     def _process_state_and_get_action(self, qpos):
         """
         Process state data from Unity and get action from policy
@@ -1074,6 +1080,7 @@ class UnityVRInterface:
             njs = self.metadata[0] * 30
             jd = self.metadata[1] * 30
 
+            song_time = self._get_song_time()
             window, self.obs_idx = get_obs_window(
                 self.obstacles, jd, njs, song_time, start_idx=self.obs_idx
             )
