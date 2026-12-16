@@ -64,7 +64,6 @@ class DETRVAE(nn.Module):
         self.encoder = encoder
         self.action_dim = action_dim  # Store action dimension for consistent use
         self.obstacle_dim = obstacle_dim
-        self.metadata = metadata_dim
         self.hidden_dim = decoder.d_model
         self.action_head = nn.Linear(self.hidden_dim, action_dim)
         self.query_embed = nn.Embedding(num_queries, self.hidden_dim)
@@ -115,17 +114,17 @@ class DETRVAE(nn.Module):
             # project action sequence to embedding dim, and concat with a CLS token
             action_embed = self.encoder_action_proj(
                 actions,
-            )  # (bs, seq, self.hidden_dim)
+            )  # (bs, chunk_size, self.hidden_dim)
             cls_embed = self.cls_embed.weight  # (1, self.hidden_dim)
             cls_embed = torch.unsqueeze(cls_embed, dim=0).repeat(
                 batch_size, 1, 1
             )  # (bs, 1, self.hidden_dim)
             encoder_input = torch.cat(
                 [cls_embed, qpos_embed, action_embed], dim=1
-            )  # (bs, seq+1, self.hidden_dim)
+            )  # (bs, chunk_size+2, self.hidden_dim)
             encoder_input = encoder_input.permute(
                 1, 0, 2
-            )  # (seq+1, bs, self.hidden_dim)
+            )  # (seq+2, bs, self.hidden_dim)
             # do not mask cls token
             # obtain position embedding
             pos_embed = self.pos_table.clone().detach()
@@ -139,6 +138,7 @@ class DETRVAE(nn.Module):
             latent_sample = reparametrize(mean, logvar)
             latent_input = self.latent_out_proj(latent_sample)
             metadata_embed = self.metadata_proj(metadata)
+            assert torch.all(torch.any(obstacles, dim=-1) != obs_padding_mask)
             obstacles_embed = self.obstacle_proj(obstacles)
             extras_mask = (
                 torch.zeros((batch_size, 3), dtype=bool)

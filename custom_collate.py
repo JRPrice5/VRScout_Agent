@@ -1,5 +1,4 @@
 import torch
-import numpy as np
 from torch.nn.utils.rnn import pad_sequence
 
 
@@ -13,14 +12,15 @@ def collate_obstacles(batch):
     Returns:
         Batched tensors with proper padding
     """
-    metadata, obstacles, poses, actions = zip(*batch)
-    lengths = torch.tensor([o.shape[0] if torch.all(o) else 0 for o in obstacles])
-    obstacles = pad_sequence(obstacles, batch_first=True)
-    mask = torch.arange(obstacles.shape[1])[None, :] >= lengths[:, None]
+    # non zero Obstacle present but mask is true
+    metadata, obstacle_windows, poses, actions = zip(*batch)
+    lengths = torch.tensor([window.shape[0] for window in obstacle_windows])
+    obstacle_windows = pad_sequence(obstacle_windows, batch_first=True)
+    mask = torch.arange(obstacle_windows.shape[1])[None, :] >= lengths[:, None]
 
     return (
         torch.stack(metadata),
-        obstacles,
+        obstacle_windows,
         torch.stack(poses),
         torch.stack(actions),
         mask,

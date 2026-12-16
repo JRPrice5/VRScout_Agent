@@ -1,13 +1,12 @@
 import os
 import math
-import pickle
 from tqdm import tqdm
 import random
 import h5py
 import numpy as np
 import torch
 from act_bs.config.root import RootConfig
-from act_bs.agent.custom_collate import collate_obstacles as collate_fn
+from act_bs.agent.custom_collate import collate_obstacles
 from omegaconf import OmegaConf
 from torch.utils.data import DataLoader
 from sklearn.preprocessing import StandardScaler
@@ -110,13 +109,13 @@ def get_obs_window(obstacles, jd, njs, anchor, start_idx=0):
             or (start <= despawn and end >= spawn)
         ):
             rel_start = (start - anchor) / duration
-            rel_end = (end - anchor) / duration
+            rel_end = max((end - anchor) / duration, 0)
             window.append(
                 np.concatenate((np.array([rel_start, rel_end]), obstacle[2:]))
             )
 
     if not window:
-        window.append(np.zeros(cfg.data.obstacle_length))
+        window = np.zeros((0, cfg.data.obstacle_length))
     return np.array(window), i
 
 
@@ -142,6 +141,9 @@ def get_norm_stats(dataset_dir, replay_names, indices):
 
     pose_scaler = StandardScaler()
     action_scaler = StandardScaler()
+    # Assumption: indices is list of tuples
+    # Reality: sometimes it is a numpy int64 array
+    # Possible causes: replay or frame idx not being populated? Something else?
     for replay_idx, frame_idx in tqdm(
         indices, desc="getting norm stats", total=len(indices)
     ):
@@ -210,6 +212,7 @@ def load_data(dataset_dir, num_replays, all_replay_names, rand_obs=False):
     """
     batch_size_train = cfg.training.batch_size
     batch_size_val = cfg.validation.batch_size
+    print(all_replay_names)
     replay_names = np.random.choice(all_replay_names, size=num_replays)
     sample_idxs = get_sample_idxs(replay_names, cfg.training.sample_ratio)
     if num_replays == 1:
@@ -230,7 +233,7 @@ def load_data(dataset_dir, num_replays, all_replay_names, rand_obs=False):
             batch_size=1,
             shuffle=True,
             pin_memory=True,
-            collate_fn=collate_fn,
+            collate_fn=collate_obstacles,
         )
         return dataloader, None, dummy_norm_stats
 
@@ -238,10 +241,10 @@ def load_data(dataset_dir, num_replays, all_replay_names, rand_obs=False):
     # obtain train/val split at episode level
     shuffled_idxs = np.random.permutation(len(sample_idxs))
     train_indices = sample_idxs[
-        shuffled_idxs[: int(cfg.training.train_ratio * num_replays)]
+        shuffled_idxs[: int(cfg.training.train_ratio * len(sample_idxs))]
     ]
     val_indices = sample_idxs[
-        shuffled_idxs[int(cfg.training.train_ratio * num_replays) :]
+        shuffled_idxs[int(cfg.training.train_ratio * len(sample_idxs)) :]
     ]
 
     # obtain normalization stats from TRAIN EPISODES ONLY
@@ -274,7 +277,7 @@ def load_data(dataset_dir, num_replays, all_replay_names, rand_obs=False):
         num_workers=n_workers,
         prefetch_factor=prefetch_factor,
         persistent_workers=True,
-        collate_fn=collate_fn,
+        collate_fn=collate_obstacles,
     )
     val_dataloader = DataLoader(
         val_dataset,
@@ -284,7 +287,7 @@ def load_data(dataset_dir, num_replays, all_replay_names, rand_obs=False):
         num_workers=n_workers,
         prefetch_factor=prefetch_factor,
         persistent_workers=True,
-        collate_fn=collate_fn,
+        collate_fn=collate_obstacles,
     )
 
     return train_dataloader, val_dataloader, norm_stats
@@ -412,25 +415,18 @@ def save_replay(poses, obstacles, metadata, replay_name):
 def is_obstacle_valid(obstacle):
     # startTime is +ve, float
     valid_t = np.all(obstacle[0] >= 0)
+    valid_t = np.all(obstacle[1] >= 0)
 
     # Obstacles are either red, blue, bomb, chain, wall
-    # (14:17 is 0) or (1:4 is 0) or (3&16 is 0) or (1:27=0&27: has none 0)
-    is_blue = (obstacle[1:4] == 0).all() and (obstacle[27:] == 0).all()
-    is_red = (obstacle[14:17] == 0).all() and (obstacle[27:] == 0).all()
-    is_bomb_or_chain = (
-        obstacle[3] == 0 and obstacle[16] == 0 and (obstacle[27:] == 0).all()
-    )
-    is_wall = (obstacle[1:27] == 0).all() and (obstacle[27:] != 0).any()
+    is_blue = obstacle[3]
+    is_red = obstacle[2]
+    is_bomb_or_chain = obstacle[4]
+    is_wall = not (is_blue or is_red or is_bomb_or_chain)
 
     valid_obs_type = is_red or is_blue or is_bomb_or_chain or is_wall
 
     # All non spatial values fit in range[0,1]
-    valid_feat_ranges = (
-        np.all(obstacle[4:14] >= 0)
-        and np.all(obstacle[4:14] <= 1)
-        and np.all(obstacle[17:27] >= 0)
-        and np.all(obstacle[17:27] <= 1)
-    ).all()
+    valid_feat_ranges = (np.all(obstacle[2:] >= -1) and np.all(obstacle[2:] <= 1)).all()
 
     finite_value = np.all(np.isfinite(obstacle))
 

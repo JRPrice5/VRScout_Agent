@@ -106,7 +106,7 @@ def train_bc(train_dataloader, val_dataloader, random_dataloader, cfg):
 
     if resume_path is not None and os.path.isfile(resume_path):
         try:
-            ckpt = torch.load(resume_path, map_location="cpu")
+            ckpt = torch.load(resume_path, map_location="cpu", weights_only=False)
             # Determine format
             if isinstance(ckpt, dict) and any(
                 k in ckpt for k in ["model_state_dict", "state_dict", "model"]
@@ -213,31 +213,31 @@ def train_bc(train_dataloader, val_dataloader, random_dataloader, cfg):
                 summary_string += f"{k}: {v.item():.3f} "
             print(summary_string)
 
-            for batch_idx, data in enumerate(random_dataloader):
-                metadata, obstacle_data, qpos, action, obs_mask = data
-                if torch.cuda.is_available():
-                    metadata, obstacle_data, qpos, action, obs_mask = (
-                        metadata.cuda(),
-                        obstacle_data.cuda(),
-                        qpos.cuda(),
-                        action.cuda(),
-                        obs_mask.cuda(),
-                    )
-                loss_dict = policy(
-                    metadata,
-                    obstacle_data,
-                    qpos,
-                    actions=action,
-                    obs_padding_mask=obs_mask,
-                )
-                run.log(
-                    {
-                        "random_obs_window/continuous": loss_dict["continuous_l1"],
-                        "random_obs_window/kl": loss_dict["kl"],
-                        "random_obs_window/overall": loss_dict["loss"],
-                        "epoch": epoch,
-                    }
-                )
+            # for batch_idx, data in enumerate(random_dataloader):
+            #     metadata, obstacle_data, qpos, action, obs_mask = data
+            #     if torch.cuda.is_available():
+            #         metadata, obstacle_data, qpos, action, obs_mask = (
+            #             metadata.cuda(),
+            #             obstacle_data.cuda(),
+            #             qpos.cuda(),
+            #             action.cuda(),
+            #             obs_mask.cuda(),
+            #         )
+            #     loss_dict = policy(
+            #         metadata,
+            #         obstacle_data,
+            #         qpos,
+            #         actions=action,
+            #         obs_padding_mask=obs_mask,
+            #     )
+            #     run.log(
+            #         {
+            #             "random_obs_window/continuous": loss_dict["continuous_l1"],
+            #             "random_obs_window/kl": loss_dict["kl"],
+            #             "random_obs_window/overall": loss_dict["loss"],
+            #             "epoch": epoch,
+            #         }
+            #     )
 
         # training
         policy.train()
