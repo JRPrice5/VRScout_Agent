@@ -1060,7 +1060,7 @@ class UnityVRInterface:
 
     def _get_song_time(self):
         try:
-            song_time = time.perf_counter() - self.song_start
+            return time.perf_counter() - self.song_start
         except TypeError as e:
             raise RuntimeError("Tried to calculate song time before song started")
 
