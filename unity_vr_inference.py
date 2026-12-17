@@ -1084,23 +1084,24 @@ class UnityVRInterface:
             window, self.obs_idx = get_obs_window(
                 self.obstacles, jd, njs, song_time, start_idx=self.obs_idx
             )
-            self.blues, self.reds, self.bombs, self.walls = 0, 0, 0, 0
-            for obstacle in window:
-                if np.any(obstacle != 0):
-                    is_blue = obstacle[3]
-                    is_red = obstacle[2]
-                    is_bomb_or_chain = obstacle[4]
-                    is_wall = not (is_blue or is_red or is_bomb_or_chain)
+            if self.timestep % 40 == 0:
+                self.blues, self.reds, self.bombs, self.walls = 0, 0, 0, 0
+                for obstacle in window:
+                    if np.any(obstacle != 0):
+                        is_blue = obstacle[3]
+                        is_red = obstacle[2]
+                        is_bomb_or_chain = obstacle[4]
+                        is_wall = not (is_blue or is_red or is_bomb_or_chain)
 
-                    self.blues += int(is_blue)
-                    self.reds += int(is_red)
-                    self.bombs += int(is_bomb_or_chain)
-                    self.walls += int(is_wall)
+                        self.blues += int(is_blue)
+                        self.reds += int(is_red)
+                        self.bombs += int(is_bomb_or_chain)
+                        self.walls += int(is_wall)
 
-            print(f"Blues: {self.blues}")
-            print(f"Reds: {self.reds}")
-            print(f"Bombs or chains: {self.bombs}")
-            print(f"Walls: {self.walls}")
+                print(f"Blues: {self.blues}")
+                print(f"Reds: {self.reds}")
+                print(f"Bombs or chains: {self.bombs}")
+                print(f"Walls: {self.walls}")
 
             # print(f"expected inferences: {(song_time * 60):.0f}")
             # print(f"current inferences: {self.timestep}")
