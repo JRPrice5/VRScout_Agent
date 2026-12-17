@@ -166,6 +166,7 @@ class UnityVRInterface:
         self.obs_idx = 0
         self.missed = 0
         self.pause_time = None
+        self.recv_timer = None
 
         # Store DETR required parameters
         self.ckpt_dir = ckpt_dir
@@ -987,6 +988,7 @@ class UnityVRInterface:
 
                     # Check if we have a complete message
                     if b"END_OF_MESSAGE" in data_buffer and self.pause_time is None:
+                        self.recv_timer = time.perf_counter()
                         # Extract the complete message
                         message_end = data_buffer.find(b"END_OF_MESSAGE")
                         message = data_buffer[:message_end]
@@ -1007,9 +1009,9 @@ class UnityVRInterface:
                                 self.timestep = state_data["timestep"]
 
                             # Handle toggle commands from Unity client
-                            if self._handle_unity_toggle_commands(state_data):
-                                # This is a toggle-only message, no response needed
-                                continue
+                            # if self._handle_unity_toggle_commands(state_data):
+                            # This is a toggle-only message, no response needed
+                            # continue
 
                             if (
                                 self.obstacles is None
@@ -1017,10 +1019,9 @@ class UnityVRInterface:
                                 or self.timescale is None
                                 or self.song_start is None
                             ):
-                                pass
-                                # print(
-                                #     f"Tried to send invalid state to policy: {self.obstacles, self.metadata, self.timescale, self.song_start}"
-                                # )
+                                print(
+                                    f"Tried to send invalid state to policy: {self.obstacles, self.metadata, self.timescale, self.song_start}"
+                                )
                             else:
                                 action = self._process_state_and_get_action(
                                     state_data["qpos"]
@@ -1029,6 +1030,9 @@ class UnityVRInterface:
                                 # Send action back to Unity
                                 response = json.dumps(action) + "END_OF_MESSAGE"
                                 self.client_socket.sendall(response.encode("utf-8"))
+                                print(
+                                    f"Time elapsed between processing: {time.perf_counter() - self.recv_timer}"
+                                )
                         except json.JSONDecodeError:
                             print("Error decoding JSON from Unity")
                         except Exception as e:
@@ -1060,7 +1064,7 @@ class UnityVRInterface:
 
     def _get_song_time(self):
         try:
-            return time.perf_counter() - self.song_start
+            return (time.perf_counter() - self.song_start) * self.timescale
         except TypeError as e:
             raise RuntimeError("Tried to calculate song time before song started")
 
@@ -1094,16 +1098,16 @@ class UnityVRInterface:
 
                 print(f"Blues: {self.blues}")
                 print(f"Reds: {self.reds}")
-                print(f"Bombs or chains: {self.bombs}")
-                print(f"Walls: {self.walls}")
+                # print(f"Bombs or chains: {self.bombs}")
+                # print(f"Walls: {self.walls}")
 
-                print(f"Inference Server Song Time: {(song_time):.0f}")
+                # print(f"Inference Server Song Time: {(song_time):.0f}")
                 print(
-                    f"Expected Predictions: {(song_time * cfg.model.sample_rate):.0f}"
+                    f"Expected Predictions: {(self._get_song_time() * cfg.model.sample_rate):.0f}"
                 )
                 print(f"Actual Predictions: {self.timestep}")
                 print(
-                    f"Missed Predictions: {(song_time * cfg.model.sample_rate - self.timestep):.0f}"
+                    f"Missed Predictions: {(self._get_song_time() * cfg.model.sample_rate - self.timestep):.0f}"
                 )
 
             # Get action from policy
@@ -1287,8 +1291,8 @@ class UnityVRInterface:
             raw_action = raw_action.squeeze(0)
             action = postprocess_action_to_env(raw_action, self.stats)
             action = normalise_rotations(action)
-            if self.timestep % 50 == 0:
-                print(f"action: {action}")
+            # if self.timestep % 50 == 0:
+            #     print(f"action: {action}")
 
             # Convert to list for JSON serialization
             action_list = action.tolist()
@@ -1333,7 +1337,9 @@ class UnityVRInterface:
                     print("pause")
                 elif message["event"] == "resume":
                     try:
-                        self.song_start += time.perf_counter() - self.pause_time
+                        self.song_start += (
+                            time.perf_counter() - self.pause_time
+                        ) * self.timescale
                         self.pause_time = None
                     except TypeError as e:
                         raise RuntimeError("Error: paused with no song start")
