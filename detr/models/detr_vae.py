@@ -183,7 +183,7 @@ class DETRVAE(nn.Module):
                 decoder_input,
                 self.query_embed.weight,
                 obs_padding_mask=decoder_padding_mask,
-            )[0]
+            )[-1]
         except Exception as e:
             raise Exception(f"Error in decoding: {e}")
 
