@@ -45,7 +45,7 @@ builtin_levels_dir = os.path.join(
 import UnityPy
 from omegaconf import OmegaConf
 from act_bs.config.root import RootConfig
-from act_bs.agent.data_utils import get_obs_window
+from act_bs.agent.data_utils import get_obs_window, normalise_rotations
 from websockets.sync.client import connect
 
 # SiraStatus songStart payloads (beatmap + base64 cover art) can be several MiB.
