@@ -1,5 +1,6 @@
 import os
 import pickle
+import random
 import re
 from copy import deepcopy
 import wandb
@@ -20,8 +21,10 @@ from omegaconf import OmegaConf
 from policy import ACTPolicy
 from tqdm import tqdm
 
+cfg = OmegaConf.structured(RootConfig)
 
-def main(cfg):
+
+def main():
     set_seed(cfg.training.seed)
     dataset_dir = cfg.data.hdf5_dir
     replay_names = get_hdf5_filenames(dataset_dir)
@@ -36,9 +39,13 @@ def main(cfg):
         num_replays,
         replay_names,
     )
-    _, random_dataloader, _ = load_data(
-        dataset_dir, num_replays, replay_names, rand_obs=True
-    )
+
+    if cfg.validation.random_obs_ablation:
+        _, random_dataloader, _ = load_data(
+            dataset_dir, num_replays, replay_names, rand_obs=True
+        )
+    else:
+        random_dataloader = None
 
     # save dataset stats
     ckpt_dir = cfg.training.checkpoint_dir
@@ -48,7 +55,9 @@ def main(cfg):
     with open(stats_path, "wb") as f:
         pickle.dump(stats, f)
 
-    best_ckpt_info = train_bc(train_dataloader, val_dataloader, random_dataloader, cfg)
+    best_ckpt_info = train_bc(
+        train_dataloader, val_dataloader, random_dataloader=random_dataloader
+    )
     best_epoch, min_val_loss, best_state_dict = best_ckpt_info
 
     # save best checkpoint
@@ -73,7 +82,7 @@ def make_optimizer(policy_class, policy):
     return optimizer
 
 
-def train_bc(train_dataloader, val_dataloader, random_dataloader, cfg):
+def train_bc(train_dataloader, val_dataloader, random_dataloader=None):
     num_epochs = cfg.training.epochs
     ckpt_dir = cfg.training.checkpoint_dir
     seed = cfg.training.seed
@@ -213,31 +222,32 @@ def train_bc(train_dataloader, val_dataloader, random_dataloader, cfg):
                 summary_string += f"{k}: {v.item():.3f} "
             print(summary_string)
 
-            # for batch_idx, data in enumerate(random_dataloader):
-            #     metadata, obstacle_data, qpos, action, obs_mask = data
-            #     if torch.cuda.is_available():
-            #         metadata, obstacle_data, qpos, action, obs_mask = (
-            #             metadata.cuda(),
-            #             obstacle_data.cuda(),
-            #             qpos.cuda(),
-            #             action.cuda(),
-            #             obs_mask.cuda(),
-            #         )
-            #     loss_dict = policy(
-            #         metadata,
-            #         obstacle_data,
-            #         qpos,
-            #         actions=action,
-            #         obs_padding_mask=obs_mask,
-            #     )
-            #     run.log(
-            #         {
-            #             "random_obs_window/continuous": loss_dict["continuous_l1"],
-            #             "random_obs_window/kl": loss_dict["kl"],
-            #             "random_obs_window/overall": loss_dict["loss"],
-            #             "epoch": epoch,
-            #         }
-            #     )
+            if random_dataloader:
+                for batch_idx, data in enumerate(random_dataloader):
+                    metadata, obstacle_data, qpos, action, obs_mask = data
+                    if torch.cuda.is_available():
+                        metadata, obstacle_data, qpos, action, obs_mask = (
+                            metadata.cuda(),
+                            obstacle_data.cuda(),
+                            qpos.cuda(),
+                            action.cuda(),
+                            obs_mask.cuda(),
+                        )
+                    loss_dict = policy(
+                        metadata,
+                        obstacle_data,
+                        qpos,
+                        actions=action,
+                        obs_padding_mask=obs_mask,
+                    )
+                    run.log(
+                        {
+                            "random_obs_window/continuous": loss_dict["continuous_l1"],
+                            "random_obs_window/kl": loss_dict["kl"],
+                            "random_obs_window/overall": loss_dict["loss"],
+                            "epoch": epoch,
+                        }
+                    )
 
         # training
         policy.train()
@@ -351,5 +361,4 @@ def plot_history(train_history, validation_history, num_epochs, ckpt_dir, seed):
 
 
 if __name__ == "__main__":
-    cfg = OmegaConf.structured(RootConfig)
-    main(cfg)
+    main()

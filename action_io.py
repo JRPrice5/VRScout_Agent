@@ -1,4 +1,3 @@
-
 import numpy as np
 import torch
 
@@ -19,14 +18,11 @@ def postprocess_action_to_env(
     stats: dict,
 ) -> np.ndarray:
     """
-    Convert normalized action to environment space:
-    - Apply sigmoid to boolean indices to map to [0,1]
-    - Denormalize full action with dataset stats
+    Denormalize full action with dataset stats
 
     Args:
         action_norm: 1D tensor/array of shape [A] in normalized space
         stats: dict with 'action_mean' and 'action_std'
-        boolean_indices: indices of boolean action dims
 
     Returns:
         Numpy array in env action space (same shape as input)

@@ -93,6 +93,7 @@ def get_obs_window(obstacles, jd, njs, anchor, start_idx=0):
     duration = jd / (2 * njs)
     spawn = anchor + duration
     despawn = anchor - duration
+    indices = []
 
     for i in range(start_idx, len(obstacles)):
         obstacle = obstacles[i]
@@ -108,6 +109,7 @@ def get_obs_window(obstacles, jd, njs, anchor, start_idx=0):
             or (anchor <= end <= spawn)
             or (start <= despawn and end >= spawn)
         ):
+            indices.append(i)
             rel_start = (start - anchor) / duration
             rel_end = max((end - anchor) / duration, 0)
             window.append(
@@ -116,7 +118,7 @@ def get_obs_window(obstacles, jd, njs, anchor, start_idx=0):
 
     if not window:
         window = np.zeros((0, cfg.data.obstacle_length))
-    return np.array(window), i
+    return np.array(window), indices[0]
 
 
 def read_replay(replay_path):
@@ -151,9 +153,9 @@ def get_norm_stats(dataset_dir, replay_names, indices):
         path = os.path.join(dataset_dir, replay_name)
         _, _, poses, actions = read_replay(path)
         pose_scaler.partial_fit(np.expand_dims(poses[frame_idx, 1:], axis=0))
-        action_scaler.partial_fit(
-            get_action_window(actions, cfg.model.chunk_size, frame_idx)
-        )
+        action_window = get_action_window(actions, cfg.model.chunk_size, frame_idx)
+        for action in action_window:
+            action_scaler.partial_fit(np.expand_dims(action, axis=0))
 
     pose_mean = pose_scaler.mean_
     n = pose_scaler.n_samples_seen_
