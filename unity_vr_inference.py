@@ -1086,25 +1086,25 @@ class UnityVRInterface:
             )
             if self.timestep % 40 == 0:
                 self.blues, self.reds, self.bombs, self.walls = 0, 0, 0, 0
-                for obstacle in window:
-                    if np.any(obstacle != 0):
-                        is_blue = obstacle[3]
-                        is_red = obstacle[2]
-                        is_bomb_or_chain = obstacle[4]
-                        is_wall = not (is_blue or is_red or is_bomb_or_chain)
-
-                        self.blues += int(is_blue)
-                        self.reds += int(is_red)
-                        self.bombs += int(is_bomb_or_chain)
-                        self.walls += int(is_wall)
+                if np.any(window != 0):
+                    self.reds = np.sum(window[:, 2])
+                    self.blues = np.sum(window[:, 3])
+                    self.bombs = np.sum(window[:, 4])
+                    self.walls = np.sum(np.all(window[:, 2:5] == 0, axis=1))
 
                 print(f"Blues: {self.blues}")
                 print(f"Reds: {self.reds}")
                 print(f"Bombs or chains: {self.bombs}")
                 print(f"Walls: {self.walls}")
 
-            # print(f"expected inferences: {(song_time * 60):.0f}")
-            # print(f"current inferences: {self.timestep}")
+                print(f"Inference Server Song Time: {(song_time):.0f}")
+                print(
+                    f"Expected Predictions: {(song_time * cfg.model.sample_rate):.0f}"
+                )
+                print(f"Actual Predictions: {self.timestep}")
+                print(
+                    f"Missed Predictions: {(song_time * cfg.model.sample_rate - self.timestep):.0f}"
+                )
 
             # Get action from policy
             if self.policy_class == "ACT":
