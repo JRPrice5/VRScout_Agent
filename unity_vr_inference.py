@@ -1284,11 +1284,9 @@ class UnityVRInterface:
 
             # Post-process action using shared utility
             raw_action = raw_action.squeeze(0)
-            print(f"raw action: {raw_action}")
             action = postprocess_action_to_env(raw_action, self.stats)
-            print(f"denormalised action: {action}")
             action = normalise_rotations(action)
-            print(f"unit action: {action}")
+            print(f"action: {action}")
 
             # Convert to list for JSON serialization
             action_list = action.tolist()
