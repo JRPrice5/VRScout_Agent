@@ -119,7 +119,7 @@ def get_obs_window(obstacles, jd, njs, anchor, start_idx=0):
 
     if not window:
         window = np.zeros((0, cfg.data.obstacle_length))
-    return np.array(window), indices[0]
+    return np.array(window), 0 if not indices else indices[0]
 
 
 def read_replay(replay_path):
@@ -416,8 +416,6 @@ def save_replay(poses, obstacles, metadata, replay_name):
 
 
 def is_obstacle_valid(obstacle):
-    # startTime is +ve, float
-    valid_t = np.all(obstacle[0] >= 0)
     valid_t = np.all(obstacle[1] >= 0)
 
     # Obstacles are either red, blue, bomb, chain, wall
