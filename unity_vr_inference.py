@@ -1084,6 +1084,24 @@ class UnityVRInterface:
             window, self.obs_idx = get_obs_window(
                 self.obstacles, jd, njs, song_time, start_idx=self.obs_idx
             )
+            self.blues, self.reds, self.bombs, self.walls = 0, 0, 0, 0
+            for obstacle in window:
+                if np.any(obstacle != 0):
+                    is_blue = obstacle[3]
+                    is_red = obstacle[2]
+                    is_bomb_or_chain = obstacle[4]
+                    is_wall = not (is_blue or is_red or is_bomb_or_chain)
+
+                    self.blues += int(is_blue)
+                    self.reds += int(is_red)
+                    self.bombs += int(is_bomb_or_chain)
+                    self.walls += int(is_wall)
+
+            print(f"Blues: {self.blues}")
+            print(f"Reds: {self.reds}")
+            print(f"Bombs or chains: {self.bombs}")
+            print(f"Walls: {self.walls}")
+
             # print(f"expected inferences: {(song_time * 60):.0f}")
             # print(f"current inferences: {self.timestep}")
 
@@ -1265,12 +1283,12 @@ class UnityVRInterface:
                 #       f"Target decay: {target_decay_factor:.4f}, Smoothed decay: {self.decay_factor:.4f}")
 
             # Post-process action using shared utility
-            print(f"raw action: {raw_action}")
             raw_action = raw_action.squeeze(0)
-            print(f"raw action (post squeeze): {raw_action}")
+            print(f"raw action: {raw_action}")
             action = postprocess_action_to_env(raw_action, self.stats)
+            print(f"denormalised action: {action}")
             action = normalise_rotations(action)
-            print(f"action: {action}")
+            print(f"unit action: {action}")
 
             # Convert to list for JSON serialization
             action_list = action.tolist()
@@ -1302,22 +1320,25 @@ class UnityVRInterface:
                 message = json.loads(message)
                 if message["event"] == "songStart":
                     print("song start")
+                    self.blues, self.reds, self.bombs, self.walls = 0, 0, 0, 0
                     self.song_start = time.perf_counter()
                     self.obstacles = get_obstacles(message)
-                    print(f"Retrieved obstacles as {self.obstacles.shape}")
                     self.metadata = get_metadata(message)
-                    print(f"Retrieved metadata as {self.metadata}")
                     self.timescale = get_timescale(message)
-                    print(f"Retrieved timescale as {self.timescale}")
                 elif message["event"] == "hello":
                     print("hello")
                 elif message["event"] == "pause":
+                    print("pause")
                     self.is_paused = True
                 elif message["event"] == "resume":
+                    print("resume")
                     self.is_paused = False
                 elif message["event"] == "restart":
+                    print("restart")
                     pass
                 elif message["event"] == "menu":
+                    print("menu")
+                    self.blues, self.reds, self.bombs, self.walls = 0, 0, 0, 0
                     self.song_start = None
                     self.obstacles = None
                     self.metadata = None
