@@ -1269,6 +1269,7 @@ class UnityVRInterface:
             raw_action = raw_action.squeeze(0)
             print(f"raw action (post squeeze): {raw_action}")
             action = postprocess_action_to_env(raw_action, self.stats)
+            action = normalise_rotations(action)
             print(f"action: {action}")
 
             # Convert to list for JSON serialization

@@ -10,6 +10,7 @@ from act_bs.agent.custom_collate import collate_obstacles
 from omegaconf import OmegaConf
 from torch.utils.data import DataLoader
 from sklearn.preprocessing import StandardScaler
+from scipy.spatial.transform import Rotation
 
 cfg = OmegaConf.structured(RootConfig)
 
@@ -433,6 +434,18 @@ def is_obstacle_valid(obstacle):
     finite_value = np.all(np.isfinite(obstacle))
 
     return valid_t and valid_feat_ranges and valid_obs_type and finite_value
+
+
+def normalise_rotations(action):
+    try:
+        for rot_idx in cfg.data.rot_idxs:
+            rot_idx = torch.tensor(rot_idx) - 1
+            action[rot_idx] = torch.tensor(
+                Rotation.from_quat(action[rot_idx]).as_quat(), dtype=torch.float
+            )
+        return action
+    except Exception as e:
+        raise RuntimeError(f"Error in action rotation normalising: {e}")
 
 
 def is_pose_valid(pose):
