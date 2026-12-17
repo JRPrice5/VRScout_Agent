@@ -986,7 +986,7 @@ class UnityVRInterface:
                     data_buffer += chunk
 
                     # Check if we have a complete message
-                    if b"END_OF_MESSAGE" in data_buffer:
+                    if b"END_OF_MESSAGE" in data_buffer and self.pause_time is None:
                         # Extract the complete message
                         message_end = data_buffer.find(b"END_OF_MESSAGE")
                         message = data_buffer[:message_end]
