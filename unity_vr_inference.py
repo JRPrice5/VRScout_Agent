@@ -163,9 +163,9 @@ class UnityVRInterface:
         self.host = host
         self.port = port
         self.temporal_agg = temporal_agg
-        self.is_paused = False
         self.obs_idx = 0
         self.missed = 0
+        self.pause_time = None
 
         # Store DETR required parameters
         self.ckpt_dir = ckpt_dir
@@ -1319,23 +1319,27 @@ class UnityVRInterface:
             for message in ws:
                 message = json.loads(message)
                 if message["event"] == "songStart":
+                    self.song_start = time.perf_counter()
+                    self.pause_time = None
                     print("song start")
                     self.blues, self.reds, self.bombs, self.walls = 0, 0, 0, 0
-                    self.song_start = time.perf_counter()
                     self.obstacles = get_obstacles(message)
                     self.metadata = get_metadata(message)
                     self.timescale = get_timescale(message)
                 elif message["event"] == "hello":
                     print("hello")
                 elif message["event"] == "pause":
+                    self.pause_time = time.perf_counter()
                     print("pause")
-                    self.is_paused = True
                 elif message["event"] == "resume":
+                    try:
+                        self.song_start += time.perf_counter() - self.pause_time
+                        self.pause_time = None
+                    except TypeError as e:
+                        raise RuntimeError("Error: paused with no song start")
                     print("resume")
-                    self.is_paused = False
                 elif message["event"] == "restart":
                     print("restart")
-                    pass
                 elif message["event"] == "menu":
                     print("menu")
                     self.blues, self.reds, self.bombs, self.walls = 0, 0, 0, 0
