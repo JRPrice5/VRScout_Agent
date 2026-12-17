@@ -1287,7 +1287,8 @@ class UnityVRInterface:
             raw_action = raw_action.squeeze(0)
             action = postprocess_action_to_env(raw_action, self.stats)
             action = normalise_rotations(action)
-            print(f"action: {action}")
+            if self.timestep % 50 == 0:
+                print(f"action: {action}")
 
             # Convert to list for JSON serialization
             action_list = action.tolist()
