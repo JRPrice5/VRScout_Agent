@@ -73,7 +73,7 @@ class UnityVRInterface:
         port=5556,
         temporal_agg=True,
         ckpt_dir=None,
-        compile_policy=False,
+        compile_policy=True,
         task_name="default_task",
         reverse_weighting=False,
         use_dynamic_window=False,
@@ -383,12 +383,7 @@ class UnityVRInterface:
         policy.cuda()
         policy.eval()
 
-        # torch.compile is lazy: it only fails (e.g. no Triton on Windows) on the
-        # first forward pass, so it is opt-in via --compile rather than try/except.
-        if self.compile_policy:
-            policy = torch.compile(policy)
-
-        return policy
+        return torch.compile(policy)
 
     def _get_responsiveness_weights(self):
         """
@@ -1750,12 +1745,6 @@ def main():
         help="Minimum allowed scale to avoid division by zero",
     )
 
-    parser.add_argument(
-        "--compile",
-        action="store_true",
-        help="torch.compile the policy (needs Triton; on Windows install triton-windows)",
-    )
-
     # Dynamic component toggle arguments
     # parser.add_argument('--enable_dynamic_window_size', action='store_true', help='Enable dynamic window size adjustment')
     # parser.add_argument('--enable_dynamic_decay_factor', action='store_true', help='Enable dynamic decay factor adjustment')
@@ -1769,7 +1758,7 @@ def main():
         port=args.port,
         temporal_agg=cfg.model.temporal_agg,
         ckpt_dir=cfg.model.checkpoint_dir,
-        compile_policy=args.compile,
+        compile_policy=True,
         use_dynamic_window=args.use_dynamic_window,
         min_window_size=args.min_window_size,
         max_window_size=args.max_window_size,
