@@ -1092,7 +1092,7 @@ class UnityVRInterface:
         except TypeError as e:
             raise RuntimeError("Tried to calculate song time before song started")
 
-    def _log_stats(self, window):
+    def _log_stats(self):
         self.blues, self.reds, self.bombs, self.walls = 0, 0, 0, 0
         if np.any(window != 0):
             self.reds = np.sum(window[:, 2])
