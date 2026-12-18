@@ -169,6 +169,7 @@ class UnityVRInterface:
         self.action = None
         self.qpos = None
         self.inference_time_cap = 0.1
+        self.update_frequency = 0.0133
 
         # Store DETR required parameters
         self.ckpt_dir = ckpt_dir
@@ -1033,9 +1034,17 @@ class UnityVRInterface:
                             ):
                                 self._get_missed_action()
 
-                            while self.action is None:
+                            while (
+                                self.action is None
+                                and time.perf_counter() - recv_timer
+                                < self.update_frequency
+                            ):
                                 time.sleep(0.001)
 
+                            if self.action is None:
+                                raise RuntimeError(
+                                    f"Missed action after {time.perf_counter() - recv_timer}s"
+                                )
                             # Send action back to Unity
                             response = json.dumps(self.action) + "END_OF_MESSAGE"
                             self.client_socket.sendall(response.encode("utf-8"))
