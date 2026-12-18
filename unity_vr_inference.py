@@ -63,7 +63,6 @@ from policy import ACTPolicy
 cfg = OmegaConf.structured(RootConfig)
 
 
-# TODO: Eliminate non-pose inputs
 class UnityVRInterface:
     """Interface between Unity VR environment and ACT policy"""
 
@@ -1749,7 +1748,7 @@ def main():
         policy_class=cfg.model.policy_class,
         host=args.host,
         port=args.port,
-        temporal_agg=args.temporal_agg,
+        temporal_agg=cfg.model.temporal_agg,
         ckpt_dir=cfg.model.checkpoint_dir,
         compile_policy=args.compile,
         use_dynamic_window=args.use_dynamic_window,
