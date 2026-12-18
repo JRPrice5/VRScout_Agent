@@ -1284,18 +1284,23 @@ class UnityVRInterface:
             njs = self.metadata[0] * 30
             jd = self.metadata[1] * 30
 
+            obs_start_time = time.perf_counter()
             self.window, self.obs_idx = get_obs_window(
                 self.obstacles, jd, njs, self._get_song_time(), start_idx=self.obs_idx
             )
+            print(f"Obs Window Duration: {time.perf_counter() - obs_start_time}")
 
             # Get action from policy
             if self.policy_class == "ACT":
                 with torch.inference_mode():
+                    policy_start_time = time.perf_counter()
                     all_actions = self.policy(
                         torch.from_numpy(self.metadata).cuda().to(torch.float),
                         torch.from_numpy(self.window).cuda().to(torch.float),
                         qpos.to(torch.float),
                     )
+                    print(f"Policy Duration: {time.perf_counter() - policy_start_time}")
+                postprocess_start_time = time.perf_counter()
                 self.last_actions = all_actions  # Store for future timesteps
 
                 # Store the full chunk of predictions in the circular buffer
@@ -1467,6 +1472,9 @@ class UnityVRInterface:
                 "enable_dynamic_update_rate": self.enable_dynamic_update_rate,
             }
 
+            print(
+                f"Postprocess Duration: {time.perf_counter() - postprocess_start_time}"
+            )
             print(f"Inference Duration: {time.perf_counter() - inference_start_time}")
 
     def _sirastatus_event_handler(self):
