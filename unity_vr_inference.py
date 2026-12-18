@@ -169,7 +169,6 @@ class UnityVRInterface:
         self.action = None
         self.qpos = None
         self.inference_time_cap = 0.1
-        self.update_frequency = 0.0133
         self.window = None
 
         # Store DETR required parameters
@@ -1008,12 +1007,8 @@ class UnityVRInterface:
                         try:
                             state_data = json.loads(message.decode("utf-8"))
 
-                            # Use client timestep for synchronization if available
-                            if "timestep" in state_data:
-                                self.timestep = state_data["timestep"]
-
-                            if "qpos" in state_data:
-                                self.qpos = state_data["qpos"]
+                            self.timestep = state_data["timestep"]
+                            self.qpos = state_data["qpos"]
 
                             # Handle toggle commands from Unity client
                             # if self._handle_unity_toggle_commands(state_data):
@@ -1034,14 +1029,8 @@ class UnityVRInterface:
                                 self.action is None
                                 or self.action["timestep"] != self.timestep
                             ):
+                                print("Getting missed action")
                                 self._get_missed_action()
-
-                            while (
-                                self.action is None
-                                and time.perf_counter() - recv_timer
-                                < self.update_frequency
-                            ):
-                                time.sleep(0.001)
 
                             if self.action is None:
                                 raise RuntimeError(
@@ -1282,6 +1271,7 @@ class UnityVRInterface:
                 or self.timestep <= self.last_unique_timestep
             ):
                 continue
+            print("Inference conditions met")
 
             self.last_unique_timestep = self.timestep
 
