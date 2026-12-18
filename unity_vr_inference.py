@@ -1018,7 +1018,8 @@ class UnityVRInterface:
                             # continue
 
                             while (
-                                time.perf_counter - recv_timer < self.inference_time_cap
+                                time.perf_counter() - recv_timer
+                                < self.inference_time_cap
                                 and (
                                     self.action is None
                                     or self.action["timestep"] != self.timestep
