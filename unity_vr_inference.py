@@ -168,6 +168,7 @@ class UnityVRInterface:
         self.recv_timer = None
         self.action = None
         self.qpos = None
+        self.inference_time_cap = 0.1
 
         # Store DETR required parameters
         self.ckpt_dir = ckpt_dir
@@ -993,7 +994,7 @@ class UnityVRInterface:
 
                     # Check if we have a complete message
                     if b"END_OF_MESSAGE" in data_buffer and self.pause_time is None:
-                        self.recv_timer = time.perf_counter()
+                        recv_timer = time.perf_counter()
                         # Extract the complete message
                         message_end = data_buffer.find(b"END_OF_MESSAGE")
                         message = data_buffer[:message_end]
@@ -1016,17 +1017,29 @@ class UnityVRInterface:
                             # This is a toggle-only message, no response needed
                             # continue
 
+                            while (
+                                time.perf_counter - recv_timer < self.inference_time_cap
+                                and (
+                                    self.action is None
+                                    or self.action["timestep"] != self.timestep
+                                )
+                            ):
+                                time.sleep(self.inference_time_cap / 10)
+
                             if (
                                 self.action is None
                                 or self.action["timestep"] != self.timestep
                             ):
                                 self._get_missed_action()
 
-                            # Send action back to Unity
-                            response = json.dumps(self.action) + "END_OF_MESSAGE"
-                            self.client_socket.sendall(response.encode("utf-8"))
+                            if self.action is not None:
+                                # Send action back to Unity
+                                response = json.dumps(self.action) + "END_OF_MESSAGE"
+                                self.client_socket.sendall(response.encode("utf-8"))
+                            else:
+                                raise RuntimeError("Tried to send None action")
                             print(
-                                f"Time elapsed between processing: {time.perf_counter() - self.recv_timer}"
+                                f"Time elapsed between processing: {time.perf_counter() - recv_timer}"
                             )
                         except json.JSONDecodeError:
                             print("Error decoding JSON from Unity")
@@ -1115,16 +1128,17 @@ class UnityVRInterface:
             )
 
             if not torch.any(valid_for_current):
-                self.action = {
-                    "action": self.action["action"],
-                    "timestep": self.timestep,
-                    "window_size": self.window_size,
-                    "decay_factor": f"{self.decay_factor:.4f}",
-                    "stepped_inference_update_rate": f"{self.current_update_rate:.4f}",
-                    "enable_dynamic_window_size": self.enable_dynamic_window_size,
-                    "enable_dynamic_decay_factor": self.enable_dynamic_decay_factor,
-                    "enable_dynamic_update_rate": self.enable_dynamic_update_rate,
-                }
+                if self.action is not None:
+                    self.action = {
+                        "action": self.action["action"],
+                        "timestep": self.timestep,
+                        "window_size": self.window_size,
+                        "decay_factor": f"{self.decay_factor:.4f}",
+                        "stepped_inference_update_rate": f"{self.current_update_rate:.4f}",
+                        "enable_dynamic_window_size": self.enable_dynamic_window_size,
+                        "enable_dynamic_decay_factor": self.enable_dynamic_decay_factor,
+                        "enable_dynamic_update_rate": self.enable_dynamic_update_rate,
+                    }
             else:
                 # Get predictions that include the current timestep
                 usable_timesteps = valid_timesteps[valid_for_current]
@@ -1601,19 +1615,9 @@ def main():
         "--host", type=str, default="127.0.0.1", help="Server host address"
     )
     parser.add_argument("--port", type=int, default=5556, help="Server port")
-    parser.add_argument(
-        "--temporal_agg", action="store_true", help="Use temporal aggregation"
-    )
-    # Add required parameters for DETR module
-    parser.add_argument(
-        "--reverse_weighting",
-        action="store_true",
-        help="Use reverse weighting for temporal aggregation",
-    )
-
     # Dynamic window sizing arguments
     parser.add_argument(
-        "--use_dynamic_window", action="store_false", help="Use dynamic window sizing"
+        "--use_dynamic_window", action="store_true", help="Use dynamic window sizing"
     )
     parser.add_argument(
         "--min_window_size",
