@@ -168,6 +168,7 @@ class UnityVRInterface:
         self.pause_time = None
         self.recv_timer = None
         self.action = None
+        self.qpos = None
 
         # Store DETR required parameters
         self.ckpt_dir = ckpt_dir
@@ -1016,8 +1017,11 @@ class UnityVRInterface:
                             # This is a toggle-only message, no response needed
                             # continue
 
-                            if self.action["timestep"] != self.timestep:
-                                self.action = self._get_missed_action()
+                            if (
+                                self.action is None
+                                or self.action["timestep"] != self.timestep
+                            ):
+                                self._get_missed_action()
 
                             # Send action back to Unity
                             response = json.dumps(self.action) + "END_OF_MESSAGE"
@@ -1082,11 +1086,11 @@ class UnityVRInterface:
         )
 
     def _get_missed_action(self):
-        self.last_unique_timestep = self.timestep
         self.buffer_index = (self.buffer_index + 1) % self.max_window_size
 
         # Limit to current window size by finding the most recent entries
-        valid_timesteps = self.prediction_timesteps[self.prediction_timesteps >= 0]
+        valid_indices = self.prediction_timesteps >= 0
+        valid_timesteps = self.prediction_timesteps[valid_indices]
         if len(valid_timesteps) > self.window_size:
             # Get indices of the most recent window_size entries
             sorted_indices = torch.argsort(valid_timesteps, descending=True)
@@ -1233,7 +1237,7 @@ class UnityVRInterface:
                     "enable_dynamic_update_rate": self.enable_dynamic_update_rate,
                 }
 
-    async def _try_inference(self):
+    def _try_inference(self):
         """
         Process state data from Unity and get action from policy
 
@@ -1286,9 +1290,8 @@ class UnityVRInterface:
                 self.buffer_index = (self.buffer_index + 1) % self.max_window_size
 
                 # Limit to current window size by finding the most recent entries
-                valid_timesteps = self.prediction_timesteps[
-                    self.prediction_timesteps >= 0
-                ]
+                valid_indices = self.prediction_timesteps >= 0
+                valid_timesteps = self.prediction_timesteps[valid_indices]
                 if len(valid_timesteps) > self.window_size:
                     # Get indices of the most recent window_size entries
                     sorted_indices = torch.argsort(valid_timesteps, descending=True)
@@ -1378,7 +1381,7 @@ class UnityVRInterface:
                     actions_for_current = None
 
             # Update action history for dynamic window sizing
-            self._update_action_history(raw_action, qpos)
+            self._update_action_history(raw_action)
 
             # Calculate dynamic window size and decay factor with gradual adjustment if needed
             if self.temporal_agg and self.use_dynamic_window:
