@@ -1025,12 +1025,12 @@ class UnityVRInterface:
                                 self.action is None
                                 or self.action["timestep"] != self.timestep
                             ):
-                                print("Getting missed action")
+                                # print("Getting missed action")
                                 self._get_missed_action()
 
                             if self.action is None:
                                 raise RuntimeError(
-                                    f"Missed action after {time.perf_counter() - recv_timer}s"
+                                    # f"Missed action after {time.perf_counter() - recv_timer}s"
                                 )
                             # Send action back to Unity
                             print(f"Sent action: {self.action}")
