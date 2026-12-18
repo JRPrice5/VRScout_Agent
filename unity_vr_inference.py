@@ -170,6 +170,7 @@ class UnityVRInterface:
         self.qpos = None
         self.inference_time_cap = 0.1
         self.update_frequency = 0.0133
+        self.window = None
 
         # Store DETR required parameters
         self.ckpt_dir = ckpt_dir
@@ -1010,6 +1011,10 @@ class UnityVRInterface:
                             # Use client timestep for synchronization if available
                             if "timestep" in state_data:
                                 self.timestep = state_data["timestep"]
+                                # Log inference stats every 40 predictions
+                                if self.timestep % 40 == 0:
+                                    self._log_stats()
+
                             if "qpos" in state_data:
                                 self.qpos = state_data["qpos"]
 
@@ -1046,6 +1051,7 @@ class UnityVRInterface:
                                     f"Missed action after {time.perf_counter() - recv_timer}s"
                                 )
                             # Send action back to Unity
+                            print(f"Sent action: {self.action}")
                             response = json.dumps(self.action) + "END_OF_MESSAGE"
                             self.client_socket.sendall(response.encode("utf-8"))
                             print(
@@ -1286,20 +1292,16 @@ class UnityVRInterface:
             jd = self.metadata[1] * 30
 
             song_time = self._get_song_time()
-            window, self.obs_idx = get_obs_window(
+            self.window, self.obs_idx = get_obs_window(
                 self.obstacles, jd, njs, song_time, start_idx=self.obs_idx
             )
-
-            # Log inference stats every 40 predictions
-            if self.timestep % 40 == 0:
-                self._log_stats(window)
 
             # Get action from policy
             if self.policy_class == "ACT":
                 with torch.inference_mode():
                     all_actions = self.policy(
                         torch.from_numpy(self.metadata).cuda().to(torch.float),
-                        torch.from_numpy(window).cuda().to(torch.float),
+                        torch.from_numpy(self.window).cuda().to(torch.float),
                         qpos.to(torch.float),
                     )
                 self.last_actions = all_actions  # Store for future timesteps
