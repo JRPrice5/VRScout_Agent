@@ -1033,12 +1033,12 @@ class UnityVRInterface:
                             ):
                                 self._get_missed_action()
 
-                            if self.action is not None:
-                                # Send action back to Unity
-                                response = json.dumps(self.action) + "END_OF_MESSAGE"
-                                self.client_socket.sendall(response.encode("utf-8"))
-                            else:
-                                raise RuntimeError("Tried to send None action")
+                            while self.action is None:
+                                time.sleep(0.001)
+
+                            # Send action back to Unity
+                            response = json.dumps(self.action) + "END_OF_MESSAGE"
+                            self.client_socket.sendall(response.encode("utf-8"))
                             print(
                                 f"Time elapsed between processing: {time.perf_counter() - recv_timer}"
                             )
@@ -1099,8 +1099,6 @@ class UnityVRInterface:
         )
 
     def _get_missed_action(self):
-        self.buffer_index = (self.buffer_index + 1) % self.max_window_size
-
         # Limit to current window size by finding the most recent entries
         valid_indices = self.prediction_timesteps >= 0
         valid_timesteps = self.prediction_timesteps[valid_indices]
