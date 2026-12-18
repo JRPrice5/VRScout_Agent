@@ -1270,6 +1270,8 @@ class UnityVRInterface:
                 or self.timestep is None
                 or self.timestep <= self.last_unique_timestep
             ):
+                print(f"Timestep: {self.timestep}")
+                print(f"Last Unique Timestep: {self.last_unique_timestep}")
                 continue
             print("Inference conditions met")
 
