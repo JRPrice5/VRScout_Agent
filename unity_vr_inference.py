@@ -1008,6 +1008,7 @@ class UnityVRInterface:
                             state_data = json.loads(message.decode("utf-8"))
 
                             self.timestep = state_data["timestep"]
+                            print(f"Received Timestep: {self.timestep}")
                             self.qpos = state_data["qpos"]
 
                             # Handle toggle commands from Unity client
@@ -1270,8 +1271,8 @@ class UnityVRInterface:
                 or self.timestep is None
                 or self.timestep <= self.last_unique_timestep
             ):
-                print(f"Timestep: {self.timestep}")
-                print(f"Last Unique Timestep: {self.last_unique_timestep}")
+                # print(f"Timestep: {self.timestep}")
+                # print(f"Last Unique Timestep: {self.last_unique_timestep}")
                 continue
             print("Inference conditions met")
 
