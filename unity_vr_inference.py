@@ -1262,7 +1262,10 @@ class UnityVRInterface:
         """
         while self.running:
             if (
-                not (self.qpos and self.obstacles and self.metadata and self.timestep)
+                self.qpos is None
+                or self.obstacles is None
+                or self.metadata is None
+                or self.timestep is None
                 or self.timestep <= self.last_unique_timestep
             ):
                 continue
