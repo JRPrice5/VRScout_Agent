@@ -1274,7 +1274,7 @@ class UnityVRInterface:
                 # print(f"Timestep: {self.timestep}")
                 # print(f"Last Unique Timestep: {self.last_unique_timestep}")
                 continue
-            print("Inference conditions met")
+            inference_start_time = time.perf_counter()
 
             self.last_unique_timestep = self.timestep
 
@@ -1284,9 +1284,8 @@ class UnityVRInterface:
             njs = self.metadata[0] * 30
             jd = self.metadata[1] * 30
 
-            song_time = self._get_song_time()
             self.window, self.obs_idx = get_obs_window(
-                self.obstacles, jd, njs, song_time, start_idx=self.obs_idx
+                self.obstacles, jd, njs, self._get_song_time(), start_idx=self.obs_idx
             )
 
             # Get action from policy
@@ -1467,6 +1466,8 @@ class UnityVRInterface:
                 "enable_dynamic_decay_factor": self.enable_dynamic_decay_factor,
                 "enable_dynamic_update_rate": self.enable_dynamic_update_rate,
             }
+
+            print(f"Inference Duration: {time.perf_counter() - inference_start_time}")
 
     def _sirastatus_event_handler(self):
         with connect(
