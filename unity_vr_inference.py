@@ -1077,7 +1077,7 @@ class UnityVRInterface:
         except TypeError as e:
             raise RuntimeError("Tried to calculate song time before song started")
 
-    def _log_stats(self):
+    def _log_stats(self, window):
         self.blues, self.reds, self.bombs, self.walls = 0, 0, 0, 0
         if np.any(window != 0):
             self.reds = np.sum(window[:, 2])
@@ -1285,7 +1285,7 @@ class UnityVRInterface:
 
             # Log inference stats every 40 predictions
             if self.timestep % 40 == 0:
-                self._log_stats()
+                self._log_stats(window)
 
             # Get action from policy
             if self.policy_class == "ACT":
