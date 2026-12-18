@@ -1011,9 +1011,6 @@ class UnityVRInterface:
                             # Use client timestep for synchronization if available
                             if "timestep" in state_data:
                                 self.timestep = state_data["timestep"]
-                                # Log inference stats every 40 predictions
-                                if self.timestep % 40 == 0:
-                                    self._log_stats()
 
                             if "qpos" in state_data:
                                 self.qpos = state_data["qpos"]
@@ -1057,6 +1054,9 @@ class UnityVRInterface:
                             print(
                                 f"Time elapsed between processing: {time.perf_counter() - recv_timer}"
                             )
+                            # Log inference stats every 40 predictions
+                            if self.timestep % 40 == 0:
+                                self._log_stats()
                         except json.JSONDecodeError:
                             print("Error decoding JSON from Unity")
                         except Exception as e:
@@ -1094,11 +1094,11 @@ class UnityVRInterface:
 
     def _log_stats(self):
         self.blues, self.reds, self.bombs, self.walls = 0, 0, 0, 0
-        if np.any(window != 0):
-            self.reds = np.sum(window[:, 2])
-            self.blues = np.sum(window[:, 3])
-            self.bombs = np.sum(window[:, 4])
-            self.walls = np.sum(np.all(window[:, 2:5] == 0, axis=1))
+        if np.any(self.window != 0):
+            self.reds = np.sum(self.window[:, 2])
+            self.blues = np.sum(self.window[:, 3])
+            self.bombs = np.sum(self.window[:, 4])
+            self.walls = np.sum(np.all(self.window[:, 2:5] == 0, axis=1))
 
         print(f"Blues: {self.blues}")
         print(f"Reds: {self.reds}")
