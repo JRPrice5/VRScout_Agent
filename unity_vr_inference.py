@@ -25,12 +25,12 @@ from act_bs.data_pipeline.prepare_embeddings import combine_elements_and_walls
 
 load(
     "coreclr",
-    runtime_config="C:\\Users\\johnr\\Documents\\dissertation\\act_bs\\src\\act_bs\\data_pipeline\\download\\bin\\Debug\\net9.0\\ReplayDownloads.runtimeconfig.json",
+    runtime_config="/home/jess/projects/dissertation/act_bs/src/act_bs/data_pipeline/download/bin/Debug/net9.0/ReplayDownloads.runtimeconfig.json",
 )
 import clr
 
 clr.AddReference(
-    "C:\\Users\\johnr\\Documents\\dissertation\\act_bs\\src\\act_bs\\data_pipeline\\download\\bin\\Debug\\net9.0\\ReplayDownloads"
+    "/home/jess/projects/dissertation/act_bs/src/act_bs/data_pipeline/download/bin/Debug/net9.0/ReplayDownloads"
 )
 from ReplayDownloads import Program
 
