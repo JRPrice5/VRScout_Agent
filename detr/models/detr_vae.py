@@ -136,47 +136,35 @@ class DETRVAE(nn.Module):
             mean = latent_info[:, : self.latent_dim]
             logvar = latent_info[:, self.latent_dim :]
             latent_sample = reparametrize(mean, logvar)
-            latent_input = self.latent_out_proj(latent_sample)
-            metadata_embed = self.metadata_proj(metadata)
-            assert torch.all(torch.any(obstacles, dim=-1) != obs_padding_mask)
-            obstacles_embed = self.obstacle_proj(obstacles)
-            extras_mask = (
-                torch.zeros((batch_size, 3), dtype=bool)
-                if not torch.cuda.is_available()
-                else torch.zeros((batch_size, 3), dtype=bool).cuda()
-            )
-            decoder_padding_mask = torch.cat(
-                [
-                    obs_padding_mask,
-                    extras_mask,
-                ],
-                axis=1,
-            )
-            decoder_input = torch.cat(
-                [
-                    obstacles_embed,
-                    torch.unsqueeze(metadata_embed, 1),
-                    qpos_embed,
-                    torch.unsqueeze(latent_input, 1),
-                ],
-                axis=1,
-            )
         else:
             mean = logvar = None
             # Use prior mean for inference
             latent_sample = prior_mean
-            latent_input = self.latent_out_proj(latent_sample)
-            decoder_padding_mask = None
-            metadata_embed = self.metadata_proj(metadata)
-            obstacles_embed = self.obstacle_proj(obstacles)
-            decoder_input = torch.cat(
-                [
-                    obstacles_embed,
-                    torch.unsqueeze(metadata_embed, 0),
-                    torch.squeeze(qpos_embed, 0),
-                    latent_input,
-                ],
-            ).unsqueeze(0)
+        latent_input = self.latent_out_proj(latent_sample)
+        metadata_embed = self.metadata_proj(metadata)
+        assert torch.all(torch.any(obstacles, dim=-1) != obs_padding_mask)
+        obstacles_embed = self.obstacle_proj(obstacles)
+        extras_mask = (
+            torch.zeros((batch_size, 3), dtype=bool)
+            if not torch.cuda.is_available()
+            else torch.zeros((batch_size, 3), dtype=bool).cuda()
+        )
+        decoder_padding_mask = torch.cat(
+            [
+                obs_padding_mask,
+                extras_mask,
+            ],
+            axis=1,
+        )
+        decoder_input = torch.cat(
+            [
+                obstacles_embed,
+                torch.unsqueeze(metadata_embed, 1),
+                qpos_embed,
+                torch.unsqueeze(latent_input, 1),
+            ],
+            axis=1,
+        )
 
         try:
             hidden_state = self.decoder(

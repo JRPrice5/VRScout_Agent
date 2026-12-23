@@ -38,3 +38,30 @@ def postprocess_action_to_env(
     a_denorm = a * action_std + action_mean
 
     return a_denorm.numpy()
+
+
+def postprocess_qpos_to_env(
+    qpos_norm: torch.Tensor | np.ndarray,
+    stats: dict,
+) -> np.ndarray:
+    """
+    Denormalize full action with dataset stats
+
+    Args:
+        qpos_norm: 1D tensor/array of shape [A] in normalized space
+        stats: dict with 'action_mean' and 'action_std'
+
+    Returns:
+        Numpy array in env action space (same shape as input)
+    """
+    if isinstance(qpos_norm, np.ndarray):
+        a = torch.from_numpy(qpos_norm).float()
+    else:
+        a = qpos_norm.detach().float().cpu()
+
+    # Denormalize
+    qpos_mean = torch.as_tensor(stats["qpos_mean"], dtype=torch.float32)
+    qpos_std = torch.as_tensor(stats["qpos_std"], dtype=torch.float32)
+    a_denorm = a * qpos_std + qpos_mean
+
+    return a_denorm.numpy()

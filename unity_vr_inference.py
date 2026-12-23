@@ -10,6 +10,7 @@ Usage:
     python unity_vr_inference.py --ckpt_path path/to/policy_best.ckpt --stats_path path/to/dataset_stats.pkl
 """
 
+import traceback
 import argparse
 import json
 import os
@@ -19,6 +20,7 @@ import socket
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from pythonnet import load
 from act_bs.data_pipeline.prepare_embeddings import combine_elements_and_walls
@@ -34,9 +36,7 @@ clr.AddReference(
 )
 from ReplayDownloads import Program
 
-beat_saber_data_dir = (
-    "C:\\Users\\johnr\\BSManager\\BSInstances\\1.41.1\\Beat Saber_Data"
-)
+beat_saber_data_dir = "/mnt/c/Users/johnr/BSManager/BSInstances/1.41.1/Beat Saber_Data"
 beatmap_dir = os.path.join(beat_saber_data_dir, "CustomLevels")
 builtin_levels_dir = os.path.join(
     beat_saber_data_dir, "StreamingAssets", "BeatmapLevelsData"
@@ -57,7 +57,11 @@ import torch
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 # Import ACT modules
-from action_io import postprocess_action_to_env, preprocess_qpos
+from action_io import (
+    postprocess_qpos_to_env,
+    postprocess_action_to_env,
+    preprocess_qpos,
+)
 from policy import ACTPolicy
 
 cfg = OmegaConf.structured(RootConfig)
@@ -167,9 +171,14 @@ class UnityVRInterface:
         self.pause_time = None
         self.recv_timer = None
         self.action = None
-        self.qpos = None
-        self.inference_time_cap = 0.1
+        self.inference_time_cap = 0.025
         self.window = None
+        self.aggregated_fallbacks = 0
+        self.qpos_fallbacks = 0
+        self.successful_predictions = 0
+        self.inference_timeouts = 0
+        self.observation_offset = 0
+        self.frame_duration = 1 / cfg.model.sample_rate
 
         # Store DETR required parameters
         self.ckpt_dir = ckpt_dir
@@ -231,6 +240,8 @@ class UnityVRInterface:
         # Load policy
         self.policy_class = policy_class
         self.policy = self._load_policy()
+        self.executor = ThreadPoolExecutor(max_workers=1)
+        self.executor.submit(self._warmup).result()
 
         # Initialize inference variables
         self.timestep = 0
@@ -263,7 +274,7 @@ class UnityVRInterface:
             if self.use_dynamic_window:
                 self.recent_actions = torch.zeros(
                     [self.action_history_size, self.action_dim]
-                ).cuda()
+                )
                 self.action_history_index = 0
                 self.previous_qpos = None
 
@@ -382,8 +393,9 @@ class UnityVRInterface:
         )  # CAUTION : test only
         policy.cuda()
         policy.eval()
+        policy = torch.compile(policy, mode="reduce-overhead", fullgraph=True)
 
-        return torch.compile(policy)
+        return policy
 
     def _get_responsiveness_weights(self):
         """
@@ -830,7 +842,7 @@ class UnityVRInterface:
 
         return is_toggle_message
 
-    def _update_action_history(self, raw_action):
+    def _update_action_history(self, raw_action, qpos):
         """Update the action and state history for dynamic window sizing"""
         if self.temporal_agg and self.use_dynamic_window:
             # Store current action in circular buffer
@@ -840,7 +852,7 @@ class UnityVRInterface:
             ) % self.action_history_size
 
             # Update previous qpos for next iteration
-            self.previous_qpos = self.qpos
+            self.previous_qpos = qpos
 
     def start_server(self):
         """Start the server to listen for Unity connections"""
@@ -855,6 +867,11 @@ class UnityVRInterface:
             print(f"Server started on {self.host}:{self.port}")
             print("Press Ctrl+C to stop the server")
 
+            event_handler_thread = threading.Thread(
+                target=self._sirastatus_event_handler, daemon=True
+            )
+            event_handler_thread.start()
+
             self.running = True
             while self.running:
                 try:
@@ -863,20 +880,10 @@ class UnityVRInterface:
                     print(f"Connected to Unity client at {addr}")
 
                     # Handle client in a separate thread
-                    client_thread = threading.Thread(target=self._handle_client)
-                    client_thread.daemon = True
-                    client_thread.start()
-
-                    event_handler_thread = threading.Thread(
-                        target=self._sirastatus_event_handler
+                    client_thread = threading.Thread(
+                        target=self._handle_client, daemon=True
                     )
-                    event_handler_thread.daemon = True
-                    event_handler_thread.start()
-
-                    inference_thread = threading.Thread(target=self._try_inference)
-                    inference_thread.daemon = True
-                    inference_thread.start()
-
+                    client_thread.start()
                     client_thread.join()
 
                 except TimeoutError:
@@ -925,52 +932,38 @@ class UnityVRInterface:
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
 
+    def _warmup(self):
+        for i in range(5):
+            self._dummy_call_policy()
+        torch.cuda.synchronize()
+
+    def _dummy_call_policy(self):
+        with (
+            torch.inference_mode(),
+            torch.autocast(device_type="cuda", dtype=torch.float32),
+        ):
+            dummy_window = (
+                torch.zeros((1, cfg.inference.max_obs, cfg.data.obstacle_length))
+                .cuda()
+                .to(torch.float)
+            )
+            dummy_qpos = torch.zeros((1, cfg.data.action_length)).cuda().to(torch.float)
+            dummy_metadata = (
+                torch.zeros((1, cfg.data.metadata_length)).cuda().to(torch.float)
+            )
+            dummy_obs_mask = (
+                torch.ones((1, cfg.inference.max_obs)).to(torch.bool).cuda()
+            )
+            self.policy(
+                dummy_metadata,
+                dummy_window,
+                dummy_qpos,
+                obs_padding_mask=dummy_obs_mask,
+            )
+
     def _handle_client(self):
         """Handle communication with a connected Unity client"""
         try:
-            # Reset timestep counter when a new client connects
-            self.timestep = 0
-            if self.temporal_agg:
-                # Initialize prediction buffer with sliding window approach
-                # [window_size, chunk_size, action_dim] - each entry stores chunk_size predictions
-                self.prediction_buffer = torch.zeros(
-                    [self.max_window_size, self.chunk_size, self.action_dim]
-                ).cuda()
-                # Track which timestep each buffer entry was made at
-                self.prediction_timesteps = torch.full(
-                    [self.max_window_size], -1, dtype=torch.long
-                ).cuda()
-
-                # Reset dynamic window sizing buffers and state
-                if self.use_dynamic_window:
-                    # Reset action history buffer
-                    self.recent_actions = torch.zeros(
-                        [self.action_history_size, self.action_dim]
-                    ).cuda()
-                    self.action_history_index = 0
-                    self.previous_qpos = None
-
-                    # Reset window size state
-                    self.window_size = self.base_window_size
-                    self.target_window_size = self.base_window_size
-                    self.target_window_history = [
-                        self.base_window_size
-                    ] * self.target_window_history_size
-
-                    # Reset decay factor state
-                    self.decay_factor = self.base_decay_factor
-                    self.smoothed_decay_factor = self.base_decay_factor
-                    self.decay_factor_history = [
-                        self.base_decay_factor
-                    ] * self.target_window_history_size
-
-                    # Reset update rate state
-                    self.current_update_rate = self.base_update_rate
-                    self.smoothed_update_rate = self.base_update_rate
-                    self.update_rate_history = [
-                        self.base_update_rate
-                    ] * self.update_rate_history_size
-
             buffer_size = 4096
             data_buffer = b""
 
@@ -989,8 +982,7 @@ class UnityVRInterface:
                     data_buffer += chunk
 
                     # Check if we have a complete message
-                    if b"END_OF_MESSAGE" in data_buffer and self.pause_time is None:
-                        recv_timer = time.perf_counter()
+                    while b"END_OF_MESSAGE" in data_buffer:
                         # Extract the complete message
                         message_end = data_buffer.find(b"END_OF_MESSAGE")
                         message = data_buffer[:message_end]
@@ -998,54 +990,78 @@ class UnityVRInterface:
                             message_end + len(b"END_OF_MESSAGE") :
                         ]
 
+                        if (
+                            self.pause_time is not None
+                            or self.song_start is None
+                            or self.obstacles is None
+                            or self.metadata is None
+                            or self.timescale is None
+                        ):
+                            continue
+
                         # Process the message
                         try:
                             state_data = json.loads(message.decode("utf-8"))
+                            timestep = state_data["timestep"]
+                            if timestep <= self.last_unique_timestep:
+                                continue
+                            song_timestep = int(
+                                self._get_song_time() * cfg.model.sample_rate
+                            )
+                            if song_timestep <= self.last_inference_slot:
+                                next_time = (
+                                    self.last_inference_slot + 1
+                                ) * self.frame_duration
+                                delay = (
+                                    next_time - self._get_song_time()
+                                ) / self.timescale
+                                time.sleep(max(0, delay))
+                                song_timestep = int(
+                                    self._get_song_time() * cfg.model.sample_rate
+                                )
 
-                            self.timestep = state_data["timestep"]
-                            print(f"Received Timestep: {self.timestep}")
-                            self.qpos = state_data["qpos"]
+                            self.last_inference_slot = song_timestep
+                            qpos = state_data["qpos"]
+
+                            recv_timer = time.perf_counter()
+                            future = self.executor.submit(self._run_inference, qpos)
+
+                            remaining = max(
+                                0,
+                                self.inference_time_cap
+                                - (time.perf_counter() - recv_timer),
+                            )
+
+                            try:
+                                action = future.result(timeout=remaining)
+                            except TimeoutError:
+                                self.inference_timeouts += 1
+                                future.cancel()
+                                action = self._get_missed_action(timestep, qpos)
+
+                            else:
+                                action = self._postprocess(action, timestep, qpos)
+                                self.successful_predictions += 1
+
+                            # Send action back to Unity
+                            # print(f"Sent action: {action}")
+                            response = json.dumps(action) + "END_OF_MESSAGE"
+                            self.client_socket.sendall(response.encode("utf-8"))
+                            self.timestep = timestep
+                            self.last_unique_timestep = timestep
 
                             # Handle toggle commands from Unity client
                             # if self._handle_unity_toggle_commands(state_data):
                             # This is a toggle-only message, no response needed
                             # continue
-
-                            while (
-                                time.perf_counter() - recv_timer
-                                < self.inference_time_cap
-                                and (
-                                    self.action is None
-                                    or self.action["timestep"] != self.timestep
-                                )
-                            ):
-                                time.sleep(self.inference_time_cap / 10)
-
-                            if (
-                                self.action is None
-                                or self.action["timestep"] != self.timestep
-                            ):
-                                # print("Getting missed action")
-                                self._get_missed_action()
-
-                            if self.action is None:
-                                raise RuntimeError(
-                                    # f"Missed action after {time.perf_counter() - recv_timer}s"
-                                )
-                            # Send action back to Unity
-                            print(f"Sent action: {self.action}")
-                            response = json.dumps(self.action) + "END_OF_MESSAGE"
-                            self.client_socket.sendall(response.encode("utf-8"))
-                            print(
-                                f"Time elapsed between processing: {time.perf_counter() - recv_timer}"
-                            )
                             # Log inference stats every 40 predictions
                             if self.timestep % 40 == 0:
                                 self._log_stats()
+
                         except json.JSONDecodeError:
                             print("Error decoding JSON from Unity")
                         except Exception as e:
-                            print(f"Error processing state data: {e}")
+                            traceback.print_exc()
                 except TimeoutError:
                     # This is expected with the timeout, just continue
                     continue
@@ -1056,8 +1072,7 @@ class UnityVRInterface:
                     print("Connection was aborted")
                     break
                 except Exception as e:
-                    print(f"Error receiving data: {e}")
-                    break
+                    traceback.print_exc()
 
         except Exception as e:
             print(f"Error handling client: {e}")
@@ -1078,27 +1093,261 @@ class UnityVRInterface:
             raise RuntimeError("Tried to calculate song time before song started")
 
     def _log_stats(self):
-        self.blues, self.reds, self.bombs, self.walls = 0, 0, 0, 0
-        if np.any(self.window != 0):
-            self.reds = np.sum(self.window[:, 2])
-            self.blues = np.sum(self.window[:, 3])
-            self.bombs = np.sum(self.window[:, 4])
-            self.walls = np.sum(np.all(self.window[:, 2:5] == 0, axis=1))
+        # self.blues, self.reds, self.bombs, self.walls = 0, 0, 0, 0
+        # if np.any(self.window != 0):
+        #     self.reds = np.sum(self.window[:, 2])
+        #     self.blues = np.sum(self.window[:, 3])
+        #     self.bombs = np.sum(self.window[:, 4])
+        #     self.walls = np.sum(np.all(self.window[:, 2:5] == 0, axis=1))
 
-        print(f"Blues: {self.blues}")
-        print(f"Reds: {self.reds}")
-        print(f"Bombs or chains: {self.bombs}")
-        print(f"Walls: {self.walls}")
+        # print(f"Blues: {self.blues}")
+        # print(f"Reds: {self.reds}")
+        # print(f"Bombs or chains: {self.bombs}")
+        # print(f"Walls: {self.walls}")
 
-        print(
-            f"Expected Predictions: {(self._get_song_time() * cfg.model.sample_rate):.0f}"
-        )
-        print(f"Actual Predictions: {self.timestep}")
-        print(
-            f"Missed Predictions: {(self._get_song_time() * cfg.model.sample_rate - self.timestep):.0f}"
-        )
+        elapsed = time.perf_counter() - self.song_start
+        song_time = self._get_song_time()
 
-    def _get_missed_action(self):
+        print(f"Real elapsed time: {elapsed:.3f}")
+        print(f"Song time: {song_time:.3f}")
+        print(f"Real Hz: {self.successful_predictions / elapsed:.3f}")
+        print(f"Effective song Hz: {self.successful_predictions / song_time:.3f}")
+        print(f"Target Hz: {cfg.model.sample_rate}")
+        print(f"Missed Predictions: {self.inference_timeouts}")
+        print(f"Successful Predictions: {self.successful_predictions}")
+        print(f"Expected Predictions: {cfg.model.sample_rate * song_time}")
+        print(f"Aggregated Fallbacks: {self.aggregated_fallbacks}")
+        print(f"Qpos Fallbacks: {self.qpos_fallbacks}")
+
+    def _get_missed_action(self, timestep, qpos):
+        action = self._handle_missed_action(timestep, qpos)
+        if action == -1:
+            self.qpos_fallbacks += 1
+            action = np.asarray(qpos, dtype=np.float32)
+            action = normalise_rotations(action)
+            return {
+                "action": action.tolist(),
+                "timestep": timestep,
+                "window_size": self.window_size,
+                "decay_factor": f"{self.decay_factor:.4f}",
+                "stepped_inference_update_rate": f"{self.current_update_rate:.4f}",
+                "enable_dynamic_window_size": self.enable_dynamic_window_size,
+                "enable_dynamic_decay_factor": self.enable_dynamic_decay_factor,
+                "enable_dynamic_update_rate": self.enable_dynamic_update_rate,
+            }
+        self.aggregated_fallbacks += 1
+        return action
+
+    def _handle_missed_action(self, timestep, qpos):
+        try:
+            # Limit to current window size by finding the most recent entries
+            if self.prediction_timesteps is None:
+                return -1
+            valid_indices = self.prediction_timesteps >= 0
+            valid_timesteps = self.prediction_timesteps[valid_indices]
+            if len(valid_timesteps) > self.window_size:
+                # Get indices of the most recent window_size entries
+                sorted_indices = torch.argsort(valid_timesteps, descending=True)
+                keep_indices = sorted_indices[: self.window_size]
+                # Create new valid_indices mask
+                new_valid_indices = torch.zeros_like(valid_indices)
+                valid_positions = torch.where(valid_indices)[0]
+                new_valid_indices[valid_positions[keep_indices]] = True
+                valid_indices = new_valid_indices
+
+            # For each valid past prediction, extract the action predicted for the current timestep
+            if torch.any(valid_indices):
+                valid_timesteps = self.prediction_timesteps[valid_indices]
+                valid_predictions = self.prediction_buffer[valid_indices]
+
+                # Calculate relative position in each prediction's chunk
+                # This finds where in each past prediction's chunk our current timestep would be
+                relative_positions = timestep - valid_timesteps
+
+                # Filter to only include predictions that have a valid prediction for current timestep
+                valid_for_current = (relative_positions >= 0) & (
+                    relative_positions < self.chunk_size
+                )
+
+                if not torch.any(valid_for_current):
+                    return -1
+                else:
+                    # Get predictions that include the current timestep
+                    usable_timesteps = valid_timesteps[valid_for_current]
+                    usable_predictions = valid_predictions[valid_for_current]
+                    usable_positions = relative_positions[valid_for_current]
+
+                    # Sort by recency (most recent first)
+                    sorted_indices = torch.argsort(usable_timesteps, descending=True)
+                    sorted_timesteps = usable_timesteps[sorted_indices]
+                    sorted_predictions = usable_predictions[sorted_indices]
+                    sorted_positions = usable_positions[sorted_indices]
+
+                    # Extract the specific action for current timestep from each past prediction
+                    # TODO: Preallocate instead
+                    actions_for_current = torch.stack(
+                        [
+                            pred[pos]
+                            for pred, pos in zip(sorted_predictions, sorted_positions)
+                        ]
+                    )
+
+                    # Apply exponential weighting based on how old the prediction is
+                    time_deltas = timestep - sorted_timesteps
+
+                    # Use smoothed decay factor for more stable weighting
+                    current_decay = (
+                        self.smoothed_decay_factor
+                        if self.use_dynamic_window
+                        else self.decay_factor
+                    )
+
+                    weights = torch.exp(-current_decay * time_deltas.float())
+
+                    weights = weights / weights.sum()
+
+                    # Compute weighted average of past predictions (vectorized)
+                    history_action = (actions_for_current * weights.unsqueeze(-1)).sum(
+                        dim=0
+                    )
+
+                    # Blend current action with history using the current_weight parameter
+                    raw_action = ((1 - self.current_weight) * history_action).unsqueeze(
+                        0
+                    )
+
+                    # Update action history for dynamic window sizing
+                    self._update_action_history(raw_action, qpos)
+
+                    # Calculate dynamic window size and decay factor with gradual adjustment if needed
+                    if self.temporal_agg and self.use_dynamic_window:
+                        # Calculate target values based on current conditions (only if respective components are enabled)
+                        target_window_size = self._calculate_target_window_size(
+                            raw_action, qpos, actions_for_current
+                        )
+                        target_decay_factor = (
+                            self._calculate_target_decay_factor(target_window_size)
+                            if self.enable_dynamic_decay_factor
+                            else self.base_decay_factor
+                        )
+                        target_update_rate = (
+                            self._calculate_target_update_rate(target_window_size)
+                            if self.enable_dynamic_update_rate
+                            else self.base_update_rate
+                        )
+
+                        # Apply gradual adjustments with smoothing (only if respective components are enabled)
+                        self.window_size = (
+                            self._update_gradual_window_size(target_window_size)
+                            if self.enable_dynamic_window_size
+                            else self.base_window_size
+                        )
+                        self.decay_factor = (
+                            self._update_smoothed_decay_factor(target_decay_factor)
+                            if self.enable_dynamic_decay_factor
+                            else self.base_decay_factor
+                        )
+                        self.current_update_rate = (
+                            self._update_smoothed_update_rate(target_update_rate)
+                            if self.enable_dynamic_update_rate
+                            else self.base_update_rate
+                        )
+
+                        # Optional debug output
+                        # print(f"Target window: {target_window_size}, Actual window: {self.window_size}, "
+                        #       f"Target decay: {target_decay_factor:.4f}, Smoothed decay: {self.decay_factor:.4f}")
+
+                    # Post-process action using shared utility
+                    raw_action = raw_action.squeeze(0)
+                    action = postprocess_action_to_env(raw_action, self.stats)
+                    action = normalise_rotations(action)
+                    # if timestep % 50 == 0:
+                    #     print(f"action: {action}")
+
+                    # Convert to list for JSON serialization
+                    action_list = action.tolist()
+
+                    # Periodic saving of normalization stats
+                    if self.use_dynamic_window:
+                        self.save_counter += 1
+                        if self.save_counter >= self.save_frequency:
+                            self._save_normalization_stats()
+                            self.save_counter = 0
+
+                    return {
+                        "action": action_list,
+                        "timestep": timestep,
+                        "window_size": self.window_size,
+                        "decay_factor": f"{self.decay_factor:.4f}",
+                        "stepped_inference_update_rate": f"{self.current_update_rate:.4f}",
+                        "enable_dynamic_window_size": self.enable_dynamic_window_size,
+                        "enable_dynamic_decay_factor": self.enable_dynamic_decay_factor,
+                        "enable_dynamic_update_rate": self.enable_dynamic_update_rate,
+                    }
+            else:
+                return -1
+        except Exception as e:
+            raise print(f"Exception {e}")
+
+    def _run_inference(self, qpos):
+        with (
+            torch.inference_mode(),
+            torch.autocast(device_type="cuda", dtype=torch.float32),
+        ):
+            # Extract and preprocess qpos using shared utility
+            qpos_numpy = np.array(qpos, dtype=np.float32)
+            qpos = preprocess_qpos(qpos_numpy, self.stats)
+            njs = self.metadata[0] * 30
+            jd = self.metadata[1] * 30
+
+            # obs_start_time = time.perf_counter()
+            self.window, self.obs_idx = get_obs_window(
+                self.obstacles,
+                jd,
+                njs,
+                self._get_song_time() + self.observation_offset,
+                start_idx=self.obs_idx,
+            )
+            padded_window = np.zeros((cfg.inference.max_obs, cfg.data.obstacle_length))
+            padded_window[: len(self.window)] = self.window
+            obs_padding_mask = np.ones((cfg.inference.max_obs))
+            obs_padding_mask[: len(self.window)] = 0
+            # print(f"Obs Window Duration: {time.perf_counter() - obs_start_time}")
+
+            # Get action from policy
+            if self.policy_class == "ACT":
+                return (
+                    self.policy(
+                        torch.from_numpy(self.metadata)
+                        .cuda()
+                        .to(torch.float)
+                        .unsqueeze(0),
+                        torch.from_numpy(padded_window)
+                        .cuda()
+                        .to(torch.float)
+                        .unsqueeze(0),
+                        qpos.unsqueeze(0).cuda(),
+                        obs_padding_mask=torch.from_numpy(obs_padding_mask)
+                        .unsqueeze(0)
+                        .cuda()
+                        .to(torch.bool),
+                    )
+                    .float()
+                    .cpu()
+                )
+
+    def _postprocess(self, all_actions, timestep, qpos):
+        self.last_actions = all_actions  # Store for future timesteps
+
+        # Store the full chunk of predictions in the circular buffer
+        self.prediction_buffer[self.buffer_index] = all_actions.squeeze(
+            0
+        )  # Remove batch dimension
+        self.prediction_timesteps[self.buffer_index] = timestep
+
+        # Update buffer index for circular buffer behavior
+        self.buffer_index = (self.buffer_index + 1) % self.max_window_size
+
         # Limit to current window size by finding the most recent entries
         valid_indices = self.prediction_timesteps >= 0
         valid_timesteps = self.prediction_timesteps[valid_indices]
@@ -1112,6 +1361,14 @@ class UnityVRInterface:
             new_valid_indices[valid_positions[keep_indices]] = True
             valid_indices = new_valid_indices
 
+        # Get the current action from the most recent prediction
+        current_prediction_idx = (self.buffer_index - 1) % self.max_window_size
+        if self.prediction_timesteps[current_prediction_idx] >= 0:
+            current_action = self.prediction_buffer[current_prediction_idx, 0]
+        else:
+            # Fallback if buffer is not yet populated
+            current_action = all_actions[:, 0].squeeze(0)
+
         # For each valid past prediction, extract the action predicted for the current timestep
         if torch.any(valid_indices):
             valid_timesteps = self.prediction_timesteps[valid_indices]
@@ -1119,26 +1376,14 @@ class UnityVRInterface:
 
             # Calculate relative position in each prediction's chunk
             # This finds where in each past prediction's chunk our current timestep would be
-            relative_positions = self.timestep - valid_timesteps
+            relative_positions = timestep - valid_timesteps
 
             # Filter to only include predictions that have a valid prediction for current timestep
             valid_for_current = (relative_positions >= 0) & (
                 relative_positions < self.chunk_size
             )
 
-            if not torch.any(valid_for_current):
-                if self.action is not None:
-                    self.action = {
-                        "action": self.action["action"],
-                        "timestep": self.timestep,
-                        "window_size": self.window_size,
-                        "decay_factor": f"{self.decay_factor:.4f}",
-                        "stepped_inference_update_rate": f"{self.current_update_rate:.4f}",
-                        "enable_dynamic_window_size": self.enable_dynamic_window_size,
-                        "enable_dynamic_decay_factor": self.enable_dynamic_decay_factor,
-                        "enable_dynamic_update_rate": self.enable_dynamic_update_rate,
-                    }
-            else:
+            if torch.any(valid_for_current):
                 # Get predictions that include the current timestep
                 usable_timesteps = valid_timesteps[valid_for_current]
                 usable_predictions = valid_predictions[valid_for_current]
@@ -1159,7 +1404,7 @@ class UnityVRInterface:
                 )
 
                 # Apply exponential weighting based on how old the prediction is
-                time_deltas = self.timestep - sorted_timesteps
+                time_deltas = timestep - sorted_timesteps
 
                 # Use smoothed decay factor for more stable weighting
                 current_decay = (
@@ -1178,299 +1423,84 @@ class UnityVRInterface:
                 )
 
                 # Blend current action with history using the current_weight parameter
-                raw_action = ((1 - self.current_weight) * history_action).unsqueeze(0)
+                raw_action = (
+                    self.current_weight * current_action
+                    + (1 - self.current_weight) * history_action
+                ).unsqueeze(0)
+            else:
+                # No valid predictions yet
+                raw_action = current_action.unsqueeze(0)
+                actions_for_current = None
+        else:
+            raw_action = all_actions[:, 0]
+            actions_for_current = None
 
-                # Update action history for dynamic window sizing
-                self._update_action_history(raw_action)
+        # Update action history for dynamic window sizing
+        self._update_action_history(raw_action, qpos)
 
-                # Calculate dynamic window size and decay factor with gradual adjustment if needed
-                if self.temporal_agg and self.use_dynamic_window:
-                    # Calculate target values based on current conditions (only if respective components are enabled)
-                    target_window_size = self._calculate_target_window_size(
-                        raw_action, self.qpos, actions_for_current
-                    )
-                    target_decay_factor = (
-                        self._calculate_target_decay_factor(target_window_size)
-                        if self.enable_dynamic_decay_factor
-                        else self.base_decay_factor
-                    )
-                    target_update_rate = (
-                        self._calculate_target_update_rate(target_window_size)
-                        if self.enable_dynamic_update_rate
-                        else self.base_update_rate
-                    )
-
-                    # Apply gradual adjustments with smoothing (only if respective components are enabled)
-                    self.window_size = (
-                        self._update_gradual_window_size(target_window_size)
-                        if self.enable_dynamic_window_size
-                        else self.base_window_size
-                    )
-                    self.decay_factor = (
-                        self._update_smoothed_decay_factor(target_decay_factor)
-                        if self.enable_dynamic_decay_factor
-                        else self.base_decay_factor
-                    )
-                    self.current_update_rate = (
-                        self._update_smoothed_update_rate(target_update_rate)
-                        if self.enable_dynamic_update_rate
-                        else self.base_update_rate
-                    )
-
-                    # Optional debug output
-                    # print(f"Target window: {target_window_size}, Actual window: {self.window_size}, "
-                    #       f"Target decay: {target_decay_factor:.4f}, Smoothed decay: {self.decay_factor:.4f}")
-
-                # Post-process action using shared utility
-                raw_action = raw_action.squeeze(0)
-                action = postprocess_action_to_env(raw_action, self.stats)
-                action = normalise_rotations(action)
-                # if self.timestep % 50 == 0:
-                #     print(f"action: {action}")
-
-                # Convert to list for JSON serialization
-                action_list = action.tolist()
-
-                # Periodic saving of normalization stats
-                if self.use_dynamic_window:
-                    self.save_counter += 1
-                    if self.save_counter >= self.save_frequency:
-                        self._save_normalization_stats()
-                        self.save_counter = 0
-
-                self.action = {
-                    "action": action_list,
-                    "timestep": self.timestep,
-                    "window_size": self.window_size,
-                    "decay_factor": f"{self.decay_factor:.4f}",
-                    "stepped_inference_update_rate": f"{self.current_update_rate:.4f}",
-                    "enable_dynamic_window_size": self.enable_dynamic_window_size,
-                    "enable_dynamic_decay_factor": self.enable_dynamic_decay_factor,
-                    "enable_dynamic_update_rate": self.enable_dynamic_update_rate,
-                }
-
-    def _try_inference(self):
-        """
-        Process state data from Unity and get action from policy
-
-        Args:
-
-        Returns:
-            Dictionary containing action data to send back to Unity
-        """
-        while self.running:
-            if (
-                self.qpos is None
-                or self.obstacles is None
-                or self.metadata is None
-                or self.timestep is None
-                or self.timestep <= self.last_unique_timestep
-            ):
-                # print(f"Timestep: {self.timestep}")
-                # print(f"Last Unique Timestep: {self.last_unique_timestep}")
-                continue
-            inference_start_time = time.perf_counter()
-
-            self.last_unique_timestep = self.timestep
-
-            # Extract and preprocess qpos using shared utility
-            qpos_numpy = np.array(self.qpos, dtype=np.float32)
-            qpos = preprocess_qpos(qpos_numpy, self.stats).cuda().unsqueeze(0)
-            njs = self.metadata[0] * 30
-            jd = self.metadata[1] * 30
-
-            obs_start_time = time.perf_counter()
-            self.window, self.obs_idx = get_obs_window(
-                self.obstacles, jd, njs, self._get_song_time(), start_idx=self.obs_idx
+        # Calculate dynamic window size and decay factor with gradual adjustment if needed
+        if self.temporal_agg and self.use_dynamic_window:
+            # Calculate target values based on current conditions (only if respective components are enabled)
+            target_window_size = self._calculate_target_window_size(
+                raw_action, qpos, actions_for_current
             )
-            print(f"Obs Window Duration: {time.perf_counter() - obs_start_time}")
-
-            # Get action from policy
-            if self.policy_class == "ACT":
-                with torch.inference_mode():
-                    policy_start_time = time.perf_counter()
-                    all_actions = self.policy(
-                        torch.from_numpy(self.metadata).cuda().to(torch.float),
-                        torch.from_numpy(self.window).cuda().to(torch.float),
-                        qpos.to(torch.float),
-                    )
-                    print(f"Policy Duration: {time.perf_counter() - policy_start_time}")
-                postprocess_start_time = time.perf_counter()
-                self.last_actions = all_actions  # Store for future timesteps
-
-                # Store the full chunk of predictions in the circular buffer
-                self.prediction_buffer[self.buffer_index] = all_actions.squeeze(
-                    0
-                )  # Remove batch dimension
-                self.prediction_timesteps[self.buffer_index] = self.timestep
-
-                # Update buffer index for circular buffer behavior
-                self.buffer_index = (self.buffer_index + 1) % self.max_window_size
-
-                # Limit to current window size by finding the most recent entries
-                valid_indices = self.prediction_timesteps >= 0
-                valid_timesteps = self.prediction_timesteps[valid_indices]
-                if len(valid_timesteps) > self.window_size:
-                    # Get indices of the most recent window_size entries
-                    sorted_indices = torch.argsort(valid_timesteps, descending=True)
-                    keep_indices = sorted_indices[: self.window_size]
-                    # Create new valid_indices mask
-                    new_valid_indices = torch.zeros_like(valid_indices)
-                    valid_positions = torch.where(valid_indices)[0]
-                    new_valid_indices[valid_positions[keep_indices]] = True
-                    valid_indices = new_valid_indices
-
-                # Get the current action from the most recent prediction
-                current_prediction_idx = (self.buffer_index - 1) % self.max_window_size
-                if self.prediction_timesteps[current_prediction_idx] >= 0:
-                    current_action = self.prediction_buffer[current_prediction_idx, 0]
-                else:
-                    # Fallback if buffer is not yet populated
-                    current_action = all_actions[:, 0].squeeze(0)
-
-                # For each valid past prediction, extract the action predicted for the current timestep
-                if torch.any(valid_indices):
-                    valid_timesteps = self.prediction_timesteps[valid_indices]
-                    valid_predictions = self.prediction_buffer[valid_indices]
-
-                    # Calculate relative position in each prediction's chunk
-                    # This finds where in each past prediction's chunk our current timestep would be
-                    relative_positions = self.timestep - valid_timesteps
-
-                    # Filter to only include predictions that have a valid prediction for current timestep
-                    valid_for_current = (relative_positions >= 0) & (
-                        relative_positions < self.chunk_size
-                    )
-
-                    if torch.any(valid_for_current):
-                        # Get predictions that include the current timestep
-                        usable_timesteps = valid_timesteps[valid_for_current]
-                        usable_predictions = valid_predictions[valid_for_current]
-                        usable_positions = relative_positions[valid_for_current]
-
-                        # Sort by recency (most recent first)
-                        sorted_indices = torch.argsort(
-                            usable_timesteps, descending=True
-                        )
-                        sorted_timesteps = usable_timesteps[sorted_indices]
-                        sorted_predictions = usable_predictions[sorted_indices]
-                        sorted_positions = usable_positions[sorted_indices]
-
-                        # Extract the specific action for current timestep from each past prediction
-                        actions_for_current = torch.stack(
-                            [
-                                pred[pos]
-                                for pred, pos in zip(
-                                    sorted_predictions, sorted_positions
-                                )
-                            ]
-                        )
-
-                        # Apply exponential weighting based on how old the prediction is
-                        time_deltas = self.timestep - sorted_timesteps
-
-                        # Use smoothed decay factor for more stable weighting
-                        current_decay = (
-                            self.smoothed_decay_factor
-                            if self.use_dynamic_window
-                            else self.decay_factor
-                        )
-
-                        weights = torch.exp(-current_decay * time_deltas.float())
-
-                        weights = weights / weights.sum()
-
-                        # Compute weighted average of past predictions (vectorized)
-                        history_action = (
-                            actions_for_current * weights.unsqueeze(-1)
-                        ).sum(dim=0)
-
-                        # Blend current action with history using the current_weight parameter
-                        raw_action = (
-                            self.current_weight * current_action
-                            + (1 - self.current_weight) * history_action
-                        ).unsqueeze(0)
-                    else:
-                        # No valid predictions yet
-                        raw_action = current_action.unsqueeze(0)
-                        actions_for_current = None
-                else:
-                    raw_action = all_actions[:, 0]
-                    actions_for_current = None
-
-            # Update action history for dynamic window sizing
-            self._update_action_history(raw_action)
-
-            # Calculate dynamic window size and decay factor with gradual adjustment if needed
-            if self.temporal_agg and self.use_dynamic_window:
-                # Calculate target values based on current conditions (only if respective components are enabled)
-                target_window_size = self._calculate_target_window_size(
-                    raw_action, qpos, actions_for_current
-                )
-                target_decay_factor = (
-                    self._calculate_target_decay_factor(target_window_size)
-                    if self.enable_dynamic_decay_factor
-                    else self.base_decay_factor
-                )
-                target_update_rate = (
-                    self._calculate_target_update_rate(target_window_size)
-                    if self.enable_dynamic_update_rate
-                    else self.base_update_rate
-                )
-
-                # Apply gradual adjustments with smoothing (only if respective components are enabled)
-                self.window_size = (
-                    self._update_gradual_window_size(target_window_size)
-                    if self.enable_dynamic_window_size
-                    else self.base_window_size
-                )
-                self.decay_factor = (
-                    self._update_smoothed_decay_factor(target_decay_factor)
-                    if self.enable_dynamic_decay_factor
-                    else self.base_decay_factor
-                )
-                self.current_update_rate = (
-                    self._update_smoothed_update_rate(target_update_rate)
-                    if self.enable_dynamic_update_rate
-                    else self.base_update_rate
-                )
-
-                # Optional debug output
-                # print(f"Target window: {target_window_size}, Actual window: {self.window_size}, "
-                #       f"Target decay: {target_decay_factor:.4f}, Smoothed decay: {self.decay_factor:.4f}")
-
-            # Post-process action using shared utility
-            raw_action = raw_action.squeeze(0)
-            action = postprocess_action_to_env(raw_action, self.stats)
-            action = normalise_rotations(action)
-            # if self.timestep % 50 == 0:
-            #     print(f"action: {action}")
-
-            # Convert to list for JSON serialization
-            action_list = action.tolist()
-
-            # Periodic saving of normalization stats
-            if self.use_dynamic_window:
-                self.save_counter += 1
-                if self.save_counter >= self.save_frequency:
-                    self._save_normalization_stats()
-                    self.save_counter = 0
-
-            self.action = {
-                "action": action_list,
-                "timestep": self.timestep,
-                "window_size": self.window_size,
-                "decay_factor": f"{self.decay_factor:.4f}",
-                "stepped_inference_update_rate": f"{self.current_update_rate:.4f}",
-                "enable_dynamic_window_size": self.enable_dynamic_window_size,
-                "enable_dynamic_decay_factor": self.enable_dynamic_decay_factor,
-                "enable_dynamic_update_rate": self.enable_dynamic_update_rate,
-            }
-
-            print(
-                f"Postprocess Duration: {time.perf_counter() - postprocess_start_time}"
+            target_decay_factor = (
+                self._calculate_target_decay_factor(target_window_size)
+                if self.enable_dynamic_decay_factor
+                else self.base_decay_factor
             )
-            print(f"Inference Duration: {time.perf_counter() - inference_start_time}")
+            target_update_rate = (
+                self._calculate_target_update_rate(target_window_size)
+                if self.enable_dynamic_update_rate
+                else self.base_update_rate
+            )
+
+            # Apply gradual adjustments with smoothing (only if respective components are enabled)
+            self.window_size = (
+                self._update_gradual_window_size(target_window_size)
+                if self.enable_dynamic_window_size
+                else self.base_window_size
+            )
+            self.decay_factor = (
+                self._update_smoothed_decay_factor(target_decay_factor)
+                if self.enable_dynamic_decay_factor
+                else self.base_decay_factor
+            )
+            self.current_update_rate = (
+                self._update_smoothed_update_rate(target_update_rate)
+                if self.enable_dynamic_update_rate
+                else self.base_update_rate
+            )
+
+            # Optional debug output
+            # print(f"Target window: {target_window_size}, Actual window: {self.window_size}, "
+            #       f"Target decay: {target_decay_factor:.4f}, Smoothed decay: {self.decay_factor:.4f}")
+
+        # Post-process action using shared utility
+        raw_action = raw_action.squeeze(0)
+        action = postprocess_action_to_env(raw_action, self.stats)
+        action = normalise_rotations(action)
+
+        # Convert to list for JSON serialization
+        action_list = action.tolist()
+
+        # Periodic saving of normalization stats
+        if self.use_dynamic_window:
+            self.save_counter += 1
+            if self.save_counter >= self.save_frequency:
+                self._save_normalization_stats()
+                self.save_counter = 0
+
+        return {
+            "action": action_list,
+            "timestep": timestep,
+            "window_size": self.window_size,
+            "decay_factor": f"{self.decay_factor:.4f}",
+            "stepped_inference_update_rate": f"{self.current_update_rate:.4f}",
+            "enable_dynamic_window_size": self.enable_dynamic_window_size,
+            "enable_dynamic_decay_factor": self.enable_dynamic_decay_factor,
+            "enable_dynamic_update_rate": self.enable_dynamic_update_rate,
+        }
 
     def _sirastatus_event_handler(self):
         with connect(
@@ -1480,9 +1510,60 @@ class UnityVRInterface:
             for message in ws:
                 message = json.loads(message)
                 if message["event"] == "songStart":
+                    print("song start")
+                    # Reset timestep counter on song start
+                    self.last_inference_slot = -1
+                    self.timestep = 0
+                    self.last_unique_timestep = -1
+                    self.buffer_index = 0
+                    self.obs_idx = 0
+                    self.aggregated_fallbacks = 0
+                    self.qpos_fallbacks = 0
+                    self.successful_predictions = 0
+                    self.inference_timeouts = 0
+                    # Initialize prediction buffer with sliding window approach
+                    # [window_size, chunk_size, action_dim] - each entry stores chunk_size predictions
+                    self.prediction_buffer = torch.zeros(
+                        [self.max_window_size, self.chunk_size, self.action_dim]
+                    )
+                    # Track which timestep each buffer entry was made at
+                    self.prediction_timesteps = torch.full(
+                        [self.max_window_size], -1, dtype=torch.long
+                    )
+
+                    # Reset dynamic window sizing buffers and state
+                    if self.use_dynamic_window:
+                        # Reset action history buffer
+                        self.recent_actions = torch.zeros(
+                            [self.action_history_size, self.action_dim]
+                        )
+                        self.action_history_index = 0
+                        self.previous_qpos = None
+
+                        # Reset window size state
+                        self.window_size = self.base_window_size
+                        self.target_window_size = self.base_window_size
+                        self.target_window_history = [
+                            self.base_window_size
+                        ] * self.target_window_history_size
+
+                        # Reset decay factor state
+                        self.decay_factor = self.base_decay_factor
+                        self.smoothed_decay_factor = self.base_decay_factor
+                        self.decay_factor_history = [
+                            self.base_decay_factor
+                        ] * self.target_window_history_size
+
+                        # Reset update rate state
+                        self.current_update_rate = self.base_update_rate
+                        self.smoothed_update_rate = self.base_update_rate
+                        self.update_rate_history = [
+                            self.base_update_rate
+                        ] * self.update_rate_history_size
                     self.song_start = time.perf_counter()
                     self.pause_time = None
-                    print("song start")
+                    self.action = None
+                    self.window = None
                     self.blues, self.reds, self.bombs, self.walls = 0, 0, 0, 0
                     self.obstacles = get_obstacles(message)
                     self.metadata = get_metadata(message)
@@ -1560,7 +1641,7 @@ def get_metadata(message):
     sc = message["status"]["mod"]["smallNotes"]
     od = get_old_dots(message)
 
-    print(f"jump distance: {jd}")
+    # print(f"jump distance: {jd}")
 
     return np.array(
         [
