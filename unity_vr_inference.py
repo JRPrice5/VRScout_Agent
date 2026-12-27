@@ -20,6 +20,7 @@ import socket
 import sys
 import threading
 import time
+from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 
 from pythonnet import load
@@ -35,6 +36,8 @@ clr.AddReference(
     "/home/jess/projects/dissertation/act_bs/src/act_bs/data_pipeline/download/bin/Debug/net9.0/ReplayDownloads"
 )
 from ReplayDownloads import Program
+
+datetime.now(timezone.utc)
 
 beat_saber_data_dir = "/mnt/c/Users/johnr/BSManager/BSInstances/1.41.1/Beat Saber_Data"
 beatmap_dir = os.path.join(beat_saber_data_dir, "CustomLevels")
@@ -1048,7 +1051,6 @@ class UnityVRInterface:
                                 self.successful_predictions += 1
 
                             # Send action back to Unity
-                            # print(f"Sent action: {action}")
                             response = json.dumps(action) + "END_OF_MESSAGE"
                             self.client_socket.sendall(response.encode("utf-8"))
                             self.timestep = timestep
@@ -1304,7 +1306,8 @@ class UnityVRInterface:
             njs = self.metadata[0] * 30
             jd = self.metadata[1] * 30
 
-            obs_start_time = time.perf_counter()
+            obs_start_time = datetime.now().isoformat()
+
             self.window, self.obs_idx = get_obs_window(
                 self.obstacles,
                 jd,
