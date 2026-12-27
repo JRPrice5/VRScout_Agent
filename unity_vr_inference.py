@@ -58,7 +58,6 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 # Import ACT modules
 from action_io import (
-    postprocess_qpos_to_env,
     postprocess_action_to_env,
     preprocess_qpos,
 )
@@ -1003,7 +1002,6 @@ class UnityVRInterface:
                         try:
                             state_data = json.loads(message.decode("utf-8"))
                             timestep = state_data["timestep"]
-                            time = state_data["time"]
 
                             if timestep <= self.last_unique_timestep:
                                 continue
@@ -1035,14 +1033,18 @@ class UnityVRInterface:
                             )
 
                             try:
-                                action = future.result(timeout=remaining)
+                                action, obs_start_time = future.result(
+                                    timeout=remaining
+                                )
                             except TimeoutError:
                                 self.inference_timeouts += 1
                                 future.cancel()
                                 action = self._get_missed_action(timestep, qpos)
 
                             else:
-                                action = self._postprocess(action, timestep, qpos, time)
+                                action = self._postprocess(
+                                    action, timestep, qpos, obs_start_time
+                                )
                                 self.successful_predictions += 1
 
                             # Send action back to Unity
@@ -1302,12 +1304,13 @@ class UnityVRInterface:
             njs = self.metadata[0] * 30
             jd = self.metadata[1] * 30
 
-            # obs_start_time = time.perf_counter()
+            obs_start_time = time.perf_counter()
             self.window, self.obs_idx = get_obs_window(
                 self.obstacles,
                 jd,
                 njs,
-                self._get_song_time() + self.observation_offset,
+                # self._get_song_time() + self.observation_offset,
+                self._get_song_time(),
                 start_idx=self.obs_idx,
             )
             padded_window = np.zeros((cfg.inference.max_obs, cfg.data.obstacle_length))
@@ -1335,7 +1338,8 @@ class UnityVRInterface:
                         .to(torch.bool),
                     )
                     .float()
-                    .cpu()
+                    .cpu(),
+                    obs_start_time,
                 )
 
     def _postprocess(self, all_actions, timestep, qpos, time):
@@ -1484,7 +1488,8 @@ class UnityVRInterface:
         action = normalise_rotations(action)
 
         # Convert to list for JSON serialization
-        action_list = action.tolist().append(time)
+        action_list = action.tolist()
+        action_list.append(time)
 
         # Periodic saving of normalization stats
         if self.use_dynamic_window:
