@@ -1003,6 +1003,8 @@ class UnityVRInterface:
                         try:
                             state_data = json.loads(message.decode("utf-8"))
                             timestep = state_data["timestep"]
+                            time = state_data["time"]
+
                             if timestep <= self.last_unique_timestep:
                                 continue
                             song_timestep = int(
@@ -1040,7 +1042,7 @@ class UnityVRInterface:
                                 action = self._get_missed_action(timestep, qpos)
 
                             else:
-                                action = self._postprocess(action, timestep, qpos)
+                                action = self._postprocess(action, timestep, qpos, time)
                                 self.successful_predictions += 1
 
                             # Send action back to Unity
@@ -1336,7 +1338,7 @@ class UnityVRInterface:
                     .cpu()
                 )
 
-    def _postprocess(self, all_actions, timestep, qpos):
+    def _postprocess(self, all_actions, timestep, qpos, time):
         self.last_actions = all_actions  # Store for future timesteps
 
         # Store the full chunk of predictions in the circular buffer
@@ -1482,7 +1484,7 @@ class UnityVRInterface:
         action = normalise_rotations(action)
 
         # Convert to list for JSON serialization
-        action_list = action.tolist()
+        action_list = action.tolist().append(time)
 
         # Periodic saving of normalization stats
         if self.use_dynamic_window:
