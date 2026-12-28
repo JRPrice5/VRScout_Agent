@@ -161,7 +161,7 @@ class UnityVRInterface:
             update_rate_smoothing_factor: Smoothing factor for update rate adjustments (0-1)
             update_rate_history_size: Number of recent target update rates to track
         """
-        self.prev_time_details = None
+        self.prev_song_start = None
         self.obstacles = None
         self.metadata = None
         self.song_start = None
@@ -975,13 +975,11 @@ class UnityVRInterface:
             print("Client connected and ready for communication")
 
             while self.running:
-                time_details = {
-                    "song_start": self.song_start,
-                    "timescale": self.timescale,
-                }
-                if self.prev_time_details != time_details:
-                    self.prev_time_details == time_details
-                    response = json.dumps(time_details) + "END_OF_MESSAGE"
+                if self.prev_song_start != self.song_start:
+                    self.prev_song_start = self.song_start
+                    response = (
+                        json.dumps({"songStart": self.song_start}) + "END_OF_MESSAGE"
+                    )
                     self.client_socket.sendall(response.encode("utf-8"))
                 try:
                     # Receive data from Unity with timeout
@@ -1036,7 +1034,7 @@ class UnityVRInterface:
                             self.last_inference_slot = song_timestep
                             qpos = state_data["qpos"]
 
-                            recv_timer = time.perf_counter()
+                            recv_timer = time.time_ns() // 1_000_000_000
                             future = self.executor.submit(
                                 self._run_inference, qpos, last_offset
                             )
@@ -1044,7 +1042,7 @@ class UnityVRInterface:
                             remaining = max(
                                 0,
                                 self.inference_time_cap
-                                - (time.perf_counter() - recv_timer),
+                                - (time.time_ns() // 1_000_000_000 - recv_timer),
                             )
 
                             try:
@@ -1106,7 +1104,7 @@ class UnityVRInterface:
 
     def _get_song_time(self):
         try:
-            return (time.perf_counter() - self.song_start) * self.timescale
+            return (time.time_ns() // 1_000_000_000 - self.song_start) * self.timescale
         except TypeError as e:
             raise RuntimeError("Tried to calculate song time before song started")
 
@@ -1123,7 +1121,7 @@ class UnityVRInterface:
         # print(f"Bombs or chains: {self.bombs}")
         # print(f"Walls: {self.walls}")
 
-        elapsed = time.perf_counter() - self.song_start
+        elapsed = time.time_ns() // 1_000_000_000 - self.song_start
         song_time = self._get_song_time()
 
         print(f"Real elapsed time: {elapsed:.3f}")
@@ -1334,7 +1332,6 @@ class UnityVRInterface:
             padded_window[: len(self.window)] = self.window
             obs_padding_mask = np.ones((cfg.inference.max_obs))
             obs_padding_mask[: len(self.window)] = 0
-            # print(f"Obs Window Duration: {time.perf_counter() - obs_start_time}")
 
             # Get action from policy
             if self.policy_class == "ACT":
@@ -1534,7 +1531,7 @@ class UnityVRInterface:
             for message in ws:
                 message = json.loads(message)
                 if message["event"] == "songStart":
-                    self.song_start = time.perf_counter()
+                    self.song_start = message["time"]
                     self.timescale = get_timescale(message)
                     print("song start")
                     # Reset timestep counter on song start
@@ -1596,12 +1593,12 @@ class UnityVRInterface:
                 elif message["event"] == "hello":
                     print("hello")
                 elif message["event"] == "pause":
-                    self.pause_time = time.perf_counter()
+                    self.pause_time = time.time_ns() // 1_000_000_000
                     print("pause")
                 elif message["event"] == "resume":
                     try:
                         self.song_start += (
-                            time.perf_counter() - self.pause_time
+                            (time.time_ns() // 1_000_000_000) - self.pause_time
                         ) * self.timescale
                         self.pause_time = None
                     except TypeError as e:
