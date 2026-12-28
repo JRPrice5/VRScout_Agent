@@ -161,6 +161,7 @@ class UnityVRInterface:
             update_rate_smoothing_factor: Smoothing factor for update rate adjustments (0-1)
             update_rate_history_size: Number of recent target update rates to track
         """
+        self.prev_time_details = None
         self.obstacles = None
         self.metadata = None
         self.song_start = None
@@ -974,6 +975,14 @@ class UnityVRInterface:
             print("Client connected and ready for communication")
 
             while self.running:
+                time_details = {
+                    "song_start": self.song_start,
+                    "timescale": self.timescale,
+                }
+                if self.prev_time_details != time_details:
+                    self.prev_time_details == time_details
+                    response = json.dumps(time_details) + "END_OF_MESSAGE"
+                    self.client_socket.sendall(response.encode("utf-8"))
                 try:
                     # Receive data from Unity with timeout
                     chunk = self.client_socket.recv(buffer_size)
@@ -1005,6 +1014,7 @@ class UnityVRInterface:
                         try:
                             state_data = json.loads(message.decode("utf-8"))
                             timestep = state_data["timestep"]
+                            last_offset = state_data["time"]
 
                             if timestep <= self.last_unique_timestep:
                                 continue
@@ -1027,7 +1037,9 @@ class UnityVRInterface:
                             qpos = state_data["qpos"]
 
                             recv_timer = time.perf_counter()
-                            future = self.executor.submit(self._run_inference, qpos)
+                            future = self.executor.submit(
+                                self._run_inference, qpos, last_offset
+                            )
 
                             remaining = max(
                                 0,
@@ -1133,6 +1145,7 @@ class UnityVRInterface:
             action = normalise_rotations(action)
             return {
                 "action": action.tolist(),
+                "obstacle_time": -1,
                 "timestep": timestep,
                 "window_size": self.window_size,
                 "decay_factor": f"{self.decay_factor:.4f}",
@@ -1282,6 +1295,7 @@ class UnityVRInterface:
 
                     return {
                         "action": action_list,
+                        "obstacle_time": -1,
                         "timestep": timestep,
                         "window_size": self.window_size,
                         "decay_factor": f"{self.decay_factor:.4f}",
@@ -1295,7 +1309,7 @@ class UnityVRInterface:
         except Exception as e:
             raise print(f"Exception {e}")
 
-    def _run_inference(self, qpos):
+    def _run_inference(self, qpos, last_obs_offset):
         with (
             torch.inference_mode(),
             torch.autocast(device_type="cuda", dtype=torch.float32),
@@ -1306,14 +1320,14 @@ class UnityVRInterface:
             njs = self.metadata[0] * 30
             jd = self.metadata[1] * 30
 
-            obs_start_time = datetime.now().isoformat()
+            obs_start_time = datetime.now().timestamp()
 
             self.window, self.obs_idx = get_obs_window(
                 self.obstacles,
                 jd,
                 njs,
                 # self._get_song_time() + self.observation_offset,
-                self._get_song_time(),
+                self._get_song_time() + (last_obs_offset * self.timescale),
                 start_idx=self.obs_idx,
             )
             padded_window = np.zeros((cfg.inference.max_obs, cfg.data.obstacle_length))
@@ -1492,7 +1506,6 @@ class UnityVRInterface:
 
         # Convert to list for JSON serialization
         action_list = action.tolist()
-        action_list.append(time)
 
         # Periodic saving of normalization stats
         if self.use_dynamic_window:
@@ -1503,6 +1516,7 @@ class UnityVRInterface:
 
         return {
             "action": action_list,
+            "obstacle_time": time,
             "timestep": timestep,
             "window_size": self.window_size,
             "decay_factor": f"{self.decay_factor:.4f}",
@@ -1520,6 +1534,8 @@ class UnityVRInterface:
             for message in ws:
                 message = json.loads(message)
                 if message["event"] == "songStart":
+                    self.song_start = time.perf_counter()
+                    self.timescale = get_timescale(message)
                     print("song start")
                     # Reset timestep counter on song start
                     self.last_inference_slot = -1
@@ -1570,7 +1586,6 @@ class UnityVRInterface:
                         self.update_rate_history = [
                             self.base_update_rate
                         ] * self.update_rate_history_size
-                    self.song_start = time.perf_counter()
                     self.pause_time = None
                     self.action = None
                     self.window = None
