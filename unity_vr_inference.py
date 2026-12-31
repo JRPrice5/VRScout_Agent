@@ -1531,7 +1531,7 @@ class UnityVRInterface:
             for message in ws:
                 message = json.loads(message)
                 if message["event"] == "songStart":
-                    self.song_start = message["time"]
+                    self.song_start = message["status"]["beatmap"]["start"] * 1000
                     self.timescale = get_timescale(message)
                     print("song start")
                     # Reset timestep counter on song start
