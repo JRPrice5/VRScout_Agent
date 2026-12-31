@@ -161,7 +161,6 @@ class UnityVRInterface:
             update_rate_smoothing_factor: Smoothing factor for update rate adjustments (0-1)
             update_rate_history_size: Number of recent target update rates to track
         """
-        self.prev_song_start = None
         self.obstacles = None
         self.metadata = None
         self.song_start = None
@@ -975,12 +974,6 @@ class UnityVRInterface:
             print("Client connected and ready for communication")
 
             while self.running:
-                if self.prev_song_start != self.song_start:
-                    self.prev_song_start = self.song_start
-                    response = (
-                        json.dumps({"songStart": self.song_start}) + "END_OF_MESSAGE"
-                    )
-                    self.client_socket.sendall(response.encode("utf-8"))
                 try:
                     # Receive data from Unity with timeout
                     chunk = self.client_socket.recv(buffer_size)
@@ -1012,14 +1005,14 @@ class UnityVRInterface:
                         try:
                             state_data = json.loads(message.decode("utf-8"))
                             timestep = state_data["timestep"]
-                            last_offset = state_data["time"]
 
                             if timestep <= self.last_unique_timestep:
                                 continue
-                            song_timestep = int(
+
+                            expected_song_timestep = int(
                                 self._get_song_time() * cfg.model.sample_rate
                             )
-                            if song_timestep <= self.last_inference_slot:
+                            if expected_song_timestep <= self.last_inference_slot:
                                 next_time = (
                                     self.last_inference_slot + 1
                                 ) * self.frame_duration
@@ -1027,14 +1020,15 @@ class UnityVRInterface:
                                     next_time - self._get_song_time()
                                 ) / self.timescale
                                 time.sleep(max(0, delay))
-                                song_timestep = int(
+                                expected_song_timestep = int(
                                     self._get_song_time() * cfg.model.sample_rate
                                 )
 
-                            self.last_inference_slot = song_timestep
+                            self.last_inference_slot = expected_song_timestep
                             qpos = state_data["qpos"]
+                            last_offset = state_data["time"]
 
-                            recv_timer = time.time_ns() // 1_000_000_000
+                            recv_timer = time.time_ns() / 1_000_000_000
                             future = self.executor.submit(
                                 self._run_inference, qpos, last_offset
                             )
@@ -1042,7 +1036,7 @@ class UnityVRInterface:
                             remaining = max(
                                 0,
                                 self.inference_time_cap
-                                - (time.time_ns() // 1_000_000_000 - recv_timer),
+                                - (time.time_ns() / 1_000_000_000 - recv_timer),
                             )
 
                             try:
@@ -1104,7 +1098,7 @@ class UnityVRInterface:
 
     def _get_song_time(self):
         try:
-            return (time.time_ns() // 1_000_000_000 - self.song_start) * self.timescale
+            return (time.time_ns() / 1_000_000_000 - self.song_start) * self.timescale
         except TypeError as e:
             raise RuntimeError("Tried to calculate song time before song started")
 
@@ -1121,7 +1115,7 @@ class UnityVRInterface:
         # print(f"Bombs or chains: {self.bombs}")
         # print(f"Walls: {self.walls}")
 
-        elapsed = time.time_ns() // 1_000_000_000 - self.song_start
+        elapsed = time.time_ns() / 1_000_000_000 - self.song_start
         song_time = self._get_song_time()
 
         print(f"Real elapsed time: {elapsed:.3f}")
@@ -1531,7 +1525,7 @@ class UnityVRInterface:
             for message in ws:
                 message = json.loads(message)
                 if message["event"] == "songStart":
-                    self.song_start = message["status"]["beatmap"]["start"] * 1000
+                    self.song_start = message["status"]["beatmap"]["start"] / 1000
                     self.timescale = get_timescale(message)
                     print("song start")
                     # Reset timestep counter on song start
@@ -1593,13 +1587,14 @@ class UnityVRInterface:
                 elif message["event"] == "hello":
                     print("hello")
                 elif message["event"] == "pause":
-                    self.pause_time = time.time_ns() // 1_000_000_000
+                    self.pause_time = time.time_ns() / 1_000_000_000
                     print("pause")
                 elif message["event"] == "resume":
                     try:
                         self.song_start += (
-                            (time.time_ns() // 1_000_000_000) - self.pause_time
-                        ) * self.timescale
+                            time.time_ns() / 1_000_000_000
+                        ) - self.pause_time
+
                         self.pause_time = None
                     except TypeError as e:
                         raise RuntimeError("Error: paused with no song start")
